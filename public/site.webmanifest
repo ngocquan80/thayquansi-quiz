@@ -1,0 +1,10 @@
+{
+  "name": "Trò chơi Trắc nghiệm 0đ — thayquansi.id.vn",
+  "short_name": "Quiz 0đ",
+  "lang": "vi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F4",
+  "theme_color": "#1E3A5F",
+  "description": "Trò chơi trắc nghiệm lớp học miễn phí 0đ, không tài khoản, phòng tự xóa sau ca chơi."
+}

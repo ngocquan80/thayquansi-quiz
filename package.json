@@ -1,0 +1,42 @@
+{
+  "name": "thayquansi-quiz",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "description": "Trò chơi trắc nghiệm lớp học 0đ, không tài khoản, tự hủy dữ liệu sau ca chơi — kế thừa chuẩn .cqa & vi.json từ mawoka-myblock/ClassQuiz (MPL-2.0).",
+  "type": "module",
+  "scripts": {
+    "dev:client": "vite",
+    "dev:worker": "wrangler dev",
+    "build:client": "vite build",
+    "build:worker": "wrangler deploy --dry-run --outdir dist-worker",
+    "build": "npm run build:client && npm run build:worker",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
+    "cf:types": "wrangler types worker-configuration.d.ts",
+    "test": "vitest run",
+    "security:check": "node scripts/security-check.mjs"
+  },
+  "dependencies": {
+    "@fontsource/be-vietnam-pro": "^5.2.5",
+    "@fontsource/lora": "^5.2.5",
+    "fflate": "^0.8.2",
+    "katex": "^0.19.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "read-excel-file": "^5.8.6",
+    "write-excel-file": "^4.1.8"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/katex": "^0.16.7",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "typescript": "^5.8.2",
+    "vite": "^6.3.2",
+    "vitest": "^3.1.1",
+    "wrangler": "^4.14.0"
+  }
+}

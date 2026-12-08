@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 Nguyen Ngoc Quan (thayquansi.id.vn)
+// SPDX-License-Identifier: MPL-2.0
+
+import type { AppPublicConfig, QuizDeck, RoomSettings } from '../../shared/types';
+
+export interface ApiError {
+  status: number;
+  code: string;
+  message: string;
+  quotaExceeded?: boolean;
+}
+
+export async function fetchPublicConfig(): Promise<AppPublicConfig> {
+  try {
+    const resp = await fetch('/api/config', { cache: 'no-store' });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return (await resp.json()) as AppPublicConfig;
+  } catch {
+    return {
+      turnstileSiteKey: '',
+      turnstileRequired: true,
+      sourceRepoUrl: 'https://github.com/ngocquan80/thayquansi-quiz',
+      robotsNoindex: true,
+      maxPlayersPerRoom: 60,
+      roomIdleTtlMinutes: 120,
+    };
+  }
+}
+
+export async function createLiveRoom(
+  deck: QuizDeck,
+  settings: RoomSettings,
+  turnstileToken: string,
+): Promise<{ pin: string; hostToken: string; expiresAt: number }> {
+  const resp = await fetch('/api/rooms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      turnstileToken,
+      deck: {
+        title: deck.title,
+        questions: deck.questions,
+        settings,
+      },
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    pin?: string;
+    hostToken?: string;
+    expiresAt?: number;
+    code?: string;
+    message?: string;
+  };
+  if (!resp.ok || !data.pin || !data.hostToken) {
+    const isQuota = resp.status === 429 && data.code !== 'rate_limited';
+    const err: ApiError = {
+      status: resp.status,
+      code: data.code ?? (isQuota ? 'quota_exceeded' : 'create_failed'),
+      message: isQuota
+        ? 'Hôm nay đã chạm hạn mức phòng Live miễn phí (tự đặt lại lúc 07:00 sáng mai giờ VN). Thầy/cô có thể bấm chuyển ngay sang Chiếu lớp ngoại tuyến!'
+        : (data.message ?? 'Không thể mở phòng Live lúc này. Vui lòng thử lại hoặc dùng Chiếu lớp ngoại tuyến.'),
+      quotaExceeded: isQuota || resp.status === 503,
+    };
+    throw err;
+  }
+  return { pin: data.pin, hostToken: data.hostToken, expiresAt: data.expiresAt ?? Date.now() + 7_200_000 };
+}
+
+export interface RoomStatusResponse {
+  exists: boolean;
+  title?: string;
+  phase?: string;
+  locked?: boolean;
+  playerCount?: number;
+  maxPlayers?: number;
+  askStudentCode?: boolean;
+}
+
+export async function getRoomStatus(pin: string): Promise<RoomStatusResponse> {
+  const resp = await fetch(`/api/rooms/${encodeURIComponent(pin)}`, { cache: 'no-store' });
+  const data = (await resp.json().catch(() => ({ exists: false }))) as RoomStatusResponse;
+  return data;
+}
+
+export async function joinLiveRoom(
+  pin: string,
+  name: string,
+  reconnect?: { playerId: string; playerToken: string },
+): Promise<{ playerId: string; playerToken: string; playerName: string; title: string; reconnected: boolean }> {
+  const resp = await fetch(`/api/rooms/${encodeURIComponent(pin)}/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name,
+      reconnectPlayerId: reconnect?.playerId,
+      reconnectToken: reconnect?.playerToken,
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    playerId?: string;
+    playerToken?: string;
+    playerName?: string;
+    title?: string;
+    reconnected?: boolean;
+    code?: string;
+    message?: string;
+  };
+  if (!resp.ok || !data.playerId || !data.playerToken) {
+    throw {
+      status: resp.status,
+      code: data.code ?? 'join_failed',
+      message: data.message ?? 'Không thể vào phòng. Vui lòng kiểm tra lại mã PIN.',
+    } satisfies ApiError;
+  }
+  return {
+    playerId: data.playerId,
+    playerToken: data.playerToken,
+    playerName: data.playerName ?? name,
+    title: data.title ?? '',
+    reconnected: Boolean(data.reconnected),
+  };
+}
+
+export function buildRoomWsUrl(pin: string): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws/${encodeURIComponent(pin)}`;
+}

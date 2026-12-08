@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Quiz 0đ">
+  <rect width="64" height="64" rx="14" fill="#1E3A5F"/>
+  <rect x="6" y="6" width="52" height="52" rx="10" fill="none" stroke="#FAF8F4" stroke-opacity="0.25" stroke-width="2"/>
+  <polygon points="22,16 30,29 14,29" fill="#E05A47"/>
+  <polygon points="44,15 51,22 44,29 37,22" fill="#2E86DE"/>
+  <circle cx="22" cy="43" r="7" fill="#D99B00"/>
+  <rect x="37" y="36" width="14" height="14" rx="2" fill="#279B61"/>
+</svg>

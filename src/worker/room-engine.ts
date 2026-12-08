@@ -1,0 +1,781 @@
+// SPDX-FileCopyrightText: 2026 Nguyen Ngoc Quan (thayquansi.id.vn)
+// SPDX-License-Identifier: MPL-2.0
+//
+// Pure ephemeral Live Quiz room engine backed by a pluggable SQLite/in-memory store.
+// Used identically by QuizRoomDO (SQLite Durable Object) and Vitest 60-player load tests.
+
+import { validateDisplayName } from '../shared/profanity';
+import { gradeAnswer } from '../shared/scoring';
+import {
+  LIMITS,
+  type ABCDAnswer,
+  type AnswerSubmission,
+  type OrderAnswer,
+  type PlayerSummary,
+  type PublicOrderItem,
+  type PublicQuestion,
+  type QuizQuestion,
+  type RevealedQuestion,
+  type RoomExportAnswer,
+  type RoomExportPayload,
+  type RoomPhase,
+  type RoomSettings,
+  type RoomSnapshotForHost,
+  type RoomSnapshotForPlayer,
+  type TextAnswer,
+  type VotingAnswer,
+} from '../shared/types';
+import { cryptoShuffle, randomTokenHex, sha256Hex, timingSafeEqualStr } from './security';
+
+export interface StoredRoomMeta {
+  pin: string;
+  title: string;
+  hostTokenHash: string;
+  settings: RoomSettings;
+  phase: RoomPhase;
+  locked: boolean;
+  questionIndex: number;
+  questionStartedAt: number | null;
+  questionEndsAt: number | null;
+  pausedRemainingMs: number | null;
+  createdAt: number;
+  lastActivityAt: number;
+  expiresAt: number;
+  // Shuffled opaque ORDER token mapping for the active question only
+  orderTokensJson: string | null;
+}
+
+export interface StoredPlayer {
+  id: string;
+  name: string;
+  tokenHash: string;
+  score: number;
+  correctCount: number;
+  streak: number;
+  lastPoints: number;
+  lastCorrect: boolean | null;
+  lastQuestionIdx: number;
+  kicked: boolean;
+  joinedAt: number;
+}
+
+export interface StoredAnswer {
+  playerId: string;
+  questionIndex: number;
+  submissionJson: string;
+  answerDisplay: string;
+  isCorrect: boolean | null;
+  points: number;
+  elapsedMs: number;
+  submittedAt: number;
+}
+
+export interface RoomStorageAdapter {
+  getMeta(): StoredRoomMeta | null;
+  saveMeta(meta: StoredRoomMeta): void;
+  setQuestions(questions: QuizQuestion[]): void;
+  getQuestion(index: number): QuizQuestion | null;
+  getQuestionCount(): number;
+  getAllQuestionsMeta(): Array<{ index: number; type: QuizQuestion['type']; question: string }>;
+  getPlayer(id: string): StoredPlayer | null;
+  listActivePlayers(): StoredPlayer[];
+  countActivePlayers(): number;
+  upsertPlayer(player: StoredPlayer): void;
+  insertAnswerIfAbsent(answer: StoredAnswer): boolean;
+  getAnswersForQuestion(questionIndex: number): StoredAnswer[];
+  getPlayerAnswer(playerId: string, questionIndex: number): StoredAnswer | null;
+  getAllAnswers(): StoredAnswer[];
+  wipeAll(): Promise<void>;
+  scheduleAlarm(timestampMs: number): Promise<void>;
+}
+
+interface OrderMappingEntry {
+  token: string;
+  originalIndex: number;
+  answer: string;
+  color?: string;
+}
+
+function buildPublicQuestion(
+  q: QuizQuestion,
+  questionIndex: number,
+  totalQuestions: number,
+  showAnswersOnPhone: boolean,
+  orderMapping: OrderMappingEntry[] | null,
+): PublicQuestion {
+  const base: PublicQuestion = {
+    questionIndex,
+    totalQuestions,
+    type: q.type,
+    question: q.question,
+    timeLimitSec: Math.max(LIMITS.MIN_TIME_SEC, Number(q.time) || LIMITS.DEFAULT_TIME_SEC),
+    image: q.image ?? null,
+    showAnswersOnPhone,
+  };
+
+  if (q.type === 'ABCD' || q.type === 'CHECK') {
+    const opts = q.answers as ABCDAnswer[];
+    // CRITICAL: NEVER include `right` in PublicQuestion!
+    base.options = opts.map((o, idx) => ({
+      index: idx,
+      answer: o.answer,
+      ...(o.color ? { color: o.color } : {}),
+    }));
+  } else if (q.type === 'VOTING') {
+    const opts = q.answers as VotingAnswer[];
+    base.options = opts.map((o, idx) => ({
+      index: idx,
+      answer: o.answer,
+      ...(o.color ? { color: o.color } : {}),
+    }));
+  } else if (q.type === 'ORDER' && orderMapping) {
+    // CRITICAL: opaque randomized tokens only, never originalIndex!
+    base.orderItems = orderMapping.map(
+      (m): PublicOrderItem => ({
+        token: m.token,
+        answer: m.answer,
+        ...(m.color ? { color: m.color } : {}),
+      }),
+    );
+  }
+  // TEXT intentionally sends zero accepted answers while QUESTION is live
+  return base;
+}
+
+function createOrderMapping(q: QuizQuestion): OrderMappingEntry[] | null {
+  if (q.type !== 'ORDER') return null;
+  const items = q.answers as OrderAnswer[];
+  const tagged = items.map((item, idx) => ({
+    token: `o_${randomTokenHex(6)}`,
+    originalIndex: idx,
+    answer: item.answer,
+    ...(item.color ? { color: item.color } : {}),
+  }));
+  // Shuffle until different from original if > 1 item (up to 4 tries so short lists feel shuffled)
+  let shuffled = cryptoShuffle(tagged);
+  if (shuffled.length > 1) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (shuffled.some((m, pos) => m.originalIndex !== pos)) break;
+      shuffled = cryptoShuffle(tagged);
+    }
+  }
+  return shuffled;
+}
+
+function parseOrderMapping(json: string | null): OrderMappingEntry[] | null {
+  if (!json) return null;
+  try {
+    return JSON.parse(json) as OrderMappingEntry[];
+  } catch {
+    return null;
+  }
+}
+
+export class QuizRoomEngine {
+  constructor(private readonly store: RoomStorageAdapter) {}
+
+  async initRoom(params: {
+    pin: string;
+    title: string;
+    questions: QuizQuestion[];
+    settings: RoomSettings;
+    now?: number;
+  }): Promise<{ ok: true; hostToken: string; expiresAt: number } | { ok: false; code: string }> {
+    const existing = this.store.getMeta();
+    const now = params.now ?? Date.now();
+    if (existing && existing.expiresAt > now) {
+      return { ok: false, code: 'pin_in_use' };
+    }
+    if (existing) {
+      await this.store.wipeAll();
+    }
+
+    const hostToken = randomTokenHex(32);
+    const hostTokenHash = await sha256Hex(hostToken);
+    const expiresAt = now + LIMITS.ROOM_IDLE_TTL_MS;
+
+    this.store.saveMeta({
+      pin: params.pin,
+      title: params.title,
+      hostTokenHash,
+      settings: params.settings,
+      phase: 'LOBBY',
+      locked: false,
+      questionIndex: -1,
+      questionStartedAt: null,
+      questionEndsAt: null,
+      pausedRemainingMs: null,
+      createdAt: now,
+      lastActivityAt: now,
+      expiresAt,
+      orderTokensJson: null,
+    });
+    this.store.setQuestions(params.questions);
+    await this.store.scheduleAlarm(expiresAt);
+    return { ok: true, hostToken, expiresAt };
+  }
+
+  getPublicStatus(now = Date.now()) {
+    const meta = this.store.getMeta();
+    if (!meta || meta.expiresAt <= now) {
+      return { exists: false as const };
+    }
+    return {
+      exists: true as const,
+      title: meta.title,
+      phase: meta.phase,
+      locked: meta.locked,
+      playerCount: this.store.countActivePlayers(),
+      maxPlayers: LIMITS.MAX_PLAYERS_PER_ROOM,
+      askStudentCode: meta.settings.askStudentCode,
+    };
+  }
+
+  async verifyHostToken(token: string): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta || !token || token.length > 128) return false;
+    const hash = await sha256Hex(token);
+    return timingSafeEqualStr(hash, meta.hostTokenHash);
+  }
+
+  async verifyPlayerToken(playerId: string, token: string): Promise<StoredPlayer | null> {
+    if (!playerId || !token || token.length > 128) return null;
+    const player = this.store.getPlayer(playerId);
+    if (!player || player.kicked) return null;
+    const hash = await sha256Hex(token);
+    return timingSafeEqualStr(hash, player.tokenHash) ? player : null;
+  }
+
+  async joinPlayer(params: {
+    name: string;
+    reconnectPlayerId?: string;
+    reconnectToken?: string;
+    now?: number;
+  }): Promise<
+    | { ok: true; playerId: string; playerToken: string; playerName: string; title: string; reconnected: boolean }
+    | { ok: false; code: string; message: string }
+  > {
+    const now = params.now ?? Date.now();
+    const meta = this.store.getMeta();
+    if (!meta || meta.expiresAt <= now) {
+      return { ok: false, code: 'room_not_found', message: 'Phòng không tồn tại hoặc đã tự xóa sau khi kết thúc.' };
+    }
+
+    // Attempt reconnect first (allowed even if room is locked!)
+    if (params.reconnectPlayerId && params.reconnectToken) {
+      const existing = await this.verifyPlayerToken(params.reconnectPlayerId, params.reconnectToken);
+      if (existing) {
+        await this.touch(meta, now);
+        return {
+          ok: true,
+          playerId: existing.id,
+          playerToken: params.reconnectToken,
+          playerName: existing.name,
+          title: meta.title,
+          reconnected: true,
+        };
+      }
+    }
+
+    if (meta.phase === 'FINISHED') {
+      return { ok: false, code: 'room_finished', message: 'Trò chơi đã kết thúc.' };
+    }
+    if (meta.locked) {
+      return { ok: false, code: 'room_locked', message: 'Giáo viên đã khóa phòng, không nhận thêm người tham gia.' };
+    }
+
+    const activePlayers = this.store.listActivePlayers();
+    if (activePlayers.length >= LIMITS.MAX_PLAYERS_PER_ROOM) {
+      return {
+        ok: false,
+        code: 'room_full',
+        message: `Phòng đã đủ tối đa ${LIMITS.MAX_PLAYERS_PER_ROOM} học sinh.`,
+      };
+    }
+
+    const nameCheck = validateDisplayName(params.name);
+    if (!nameCheck.ok) {
+      return { ok: false, code: 'invalid_name', message: nameCheck.message };
+    }
+
+    // Disambiguate duplicate display names gracefully (e.g. "Minh" -> "Minh (2)")
+    let finalName = nameCheck.name;
+    const lowerUsed = new Set(activePlayers.map((p) => p.name.toLocaleLowerCase('vi-VN')));
+    if (lowerUsed.has(finalName.toLocaleLowerCase('vi-VN'))) {
+      let suffix = 2;
+      while (suffix <= 99) {
+        const candidate = `${nameCheck.name.slice(0, LIMITS.MAX_NAME_LENGTH - 5)} (${suffix})`;
+        if (!lowerUsed.has(candidate.toLocaleLowerCase('vi-VN'))) {
+          finalName = candidate;
+          break;
+        }
+        suffix++;
+      }
+    }
+
+    const playerId = `p_${randomTokenHex(8)}`;
+    const playerToken = randomTokenHex(24);
+    const tokenHash = await sha256Hex(playerToken);
+
+    this.store.upsertPlayer({
+      id: playerId,
+      name: finalName,
+      tokenHash,
+      score: 0,
+      correctCount: 0,
+      streak: 0,
+      lastPoints: 0,
+      lastCorrect: null,
+      lastQuestionIdx: -1,
+      kicked: false,
+      joinedAt: now,
+    });
+    await this.touch(meta, now);
+
+    return {
+      ok: true,
+      playerId,
+      playerToken,
+      playerName: finalName,
+      title: meta.title,
+      reconnected: false,
+    };
+  }
+
+  async startOrNextQuestion(now = Date.now()): Promise<{ ok: boolean; phase?: RoomPhase; message?: string }> {
+    const meta = this.store.getMeta();
+    if (!meta) return { ok: false, message: 'Phòng không tồn tại.' };
+
+    const total = this.store.getQuestionCount();
+    const nextIdx = meta.phase === 'LOBBY' ? 0 : meta.questionIndex + 1;
+    if (nextIdx >= total) {
+      meta.phase = 'FINISHED';
+      meta.questionStartedAt = null;
+      meta.questionEndsAt = null;
+      meta.pausedRemainingMs = null;
+      await this.touch(meta, now);
+      return { ok: true, phase: 'FINISHED' };
+    }
+
+    const q = this.store.getQuestion(nextIdx);
+    if (!q) return { ok: false, message: 'Không tìm thấy câu hỏi tiếp theo.' };
+
+    const limitSec = Math.max(LIMITS.MIN_TIME_SEC, Number(q.time) || LIMITS.DEFAULT_TIME_SEC);
+    const orderMapping = createOrderMapping(q);
+
+    meta.phase = 'QUESTION';
+    meta.questionIndex = nextIdx;
+    meta.questionStartedAt = now;
+    meta.questionEndsAt = now + limitSec * 1000;
+    meta.pausedRemainingMs = null;
+    meta.orderTokensJson = orderMapping ? JSON.stringify(orderMapping) : null;
+    await this.touch(meta, now);
+    return { ok: true, phase: 'QUESTION' };
+  }
+
+  async revealAnswer(now = Date.now()): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta || meta.phase !== 'QUESTION') return false;
+    meta.phase = 'REVEAL';
+    meta.pausedRemainingMs = null;
+    meta.questionEndsAt = now;
+
+    // Reset streak for players who did not answer graded questions
+    const q = this.store.getQuestion(meta.questionIndex);
+    if (q && q.type !== 'VOTING') {
+      const answeredIds = new Set(this.store.getAnswersForQuestion(meta.questionIndex).map((a) => a.playerId));
+      for (const p of this.store.listActivePlayers()) {
+        if (!answeredIds.has(p.id)) {
+          p.streak = 0;
+          p.lastPoints = 0;
+          p.lastCorrect = false;
+          p.lastQuestionIdx = meta.questionIndex;
+          this.store.upsertPlayer(p);
+        }
+      }
+    }
+
+    await this.touch(meta, now);
+    return true;
+  }
+
+  async showLeaderboard(now = Date.now()): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta || (meta.phase !== 'REVEAL' && meta.phase !== 'QUESTION')) return false;
+    if (meta.phase === 'QUESTION') {
+      await this.revealAnswer(now);
+    }
+    const fresh = this.store.getMeta();
+    if (!fresh) return false;
+    fresh.phase = 'LEADERBOARD';
+    await this.touch(fresh, now);
+    return true;
+  }
+
+  async togglePause(now = Date.now()): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta || meta.phase !== 'QUESTION') return false;
+    if (meta.pausedRemainingMs !== null) {
+      meta.questionEndsAt = now + meta.pausedRemainingMs;
+      meta.pausedRemainingMs = null;
+    } else if (meta.questionEndsAt !== null) {
+      meta.pausedRemainingMs = Math.max(1000, meta.questionEndsAt - now);
+      meta.questionEndsAt = null;
+    }
+    await this.touch(meta, now);
+    return true;
+  }
+
+  async toggleLock(locked: boolean, now = Date.now()): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta) return false;
+    meta.locked = locked;
+    await this.touch(meta, now);
+    return true;
+  }
+
+  async kickPlayer(playerId: string, now = Date.now()): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta) return false;
+    const p = this.store.getPlayer(playerId);
+    if (!p || p.kicked) return false;
+    p.kicked = true;
+    this.store.upsertPlayer(p);
+    await this.touch(meta, now);
+    return true;
+  }
+
+  async finishGame(now = Date.now()): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta) return false;
+    meta.phase = 'FINISHED';
+    meta.pausedRemainingMs = null;
+    meta.questionEndsAt = null;
+    await this.touch(meta, now);
+    return true;
+  }
+
+  async submitAnswer(params: {
+    playerId: string;
+    questionIndex: number;
+    submission: AnswerSubmission;
+    now?: number;
+  }): Promise<
+    | { ok: true; answeredCount: number; totalPlayers: number; allAnswered: boolean }
+    | { ok: false; code: string; message: string }
+  > {
+    const now = params.now ?? Date.now();
+    const meta = this.store.getMeta();
+    if (!meta || meta.phase !== 'QUESTION') {
+      return { ok: false, code: 'not_accepting', message: 'Hiện không ở thời gian trả lời câu hỏi.' };
+    }
+    if (params.questionIndex !== meta.questionIndex) {
+      return { ok: false, code: 'wrong_question', message: 'Câu hỏi này đã đóng.' };
+    }
+    if (meta.pausedRemainingMs !== null) {
+      return { ok: false, code: 'paused', message: 'Giáo viên đang tạm dừng đồng hồ.' };
+    }
+    // Small 1.5s grace window for 4G latency
+    if (meta.questionEndsAt !== null && now > meta.questionEndsAt + 1500) {
+      return { ok: false, code: 'time_up', message: 'Đã hết thời gian trả lời câu này.' };
+    }
+
+    const player = this.store.getPlayer(params.playerId);
+    if (!player || player.kicked) {
+      return { ok: false, code: 'not_in_room', message: 'Bạn không còn trong phòng.' };
+    }
+
+    const q = this.store.getQuestion(meta.questionIndex);
+    if (!q) {
+      return { ok: false, code: 'missing_question', message: 'Không tìm thấy câu hỏi.' };
+    }
+
+    const limitSec = Math.max(LIMITS.MIN_TIME_SEC, Number(q.time) || LIMITS.DEFAULT_TIME_SEC);
+    const remainingMs = meta.questionEndsAt !== null ? Math.max(0, meta.questionEndsAt - now) : 0;
+    const elapsedMs = Math.max(0, limitSec * 1000 - remainingMs);
+
+    let orderMap: Map<string, number> | undefined;
+    if (q.type === 'ORDER') {
+      const mapping = parseOrderMapping(meta.orderTokensJson);
+      orderMap = new Map((mapping ?? []).map((m) => [m.token, m.originalIndex]));
+    }
+
+    const graded = gradeAnswer(q, params.submission, elapsedMs, meta.settings, orderMap);
+
+    const inserted = this.store.insertAnswerIfAbsent({
+      playerId: player.id,
+      questionIndex: meta.questionIndex,
+      submissionJson: JSON.stringify(params.submission),
+      answerDisplay: graded.answerDisplay,
+      isCorrect: graded.isCorrect,
+      points: graded.points,
+      elapsedMs,
+      submittedAt: now,
+    });
+
+    if (!inserted) {
+      return { ok: false, code: 'already_answered', message: 'Bạn đã gửi câu trả lời cho câu này rồi.' };
+    }
+
+    player.score += graded.points;
+    if (graded.isCorrect === true) {
+      player.correctCount += 1;
+      player.streak += 1;
+    } else if (graded.isCorrect === false) {
+      player.streak = 0;
+    }
+    player.lastPoints = graded.points;
+    player.lastCorrect = graded.isCorrect;
+    player.lastQuestionIdx = meta.questionIndex;
+    this.store.upsertPlayer(player);
+
+    const answeredCount = this.store.getAnswersForQuestion(meta.questionIndex).length;
+    const totalPlayers = this.store.countActivePlayers();
+    await this.touch(meta, now);
+
+    return {
+      ok: true,
+      answeredCount,
+      totalPlayers,
+      allAnswered: totalPlayers > 0 && answeredCount >= totalPlayers,
+    };
+  }
+
+  buildRevealed(meta: StoredRoomMeta): RevealedQuestion | null {
+    if (meta.phase !== 'REVEAL' && meta.phase !== 'LEADERBOARD') return null;
+    if (meta.questionIndex < 0) return null;
+    const q = this.store.getQuestion(meta.questionIndex);
+    if (!q) return null;
+
+    const answers = this.store.getAnswersForQuestion(meta.questionIndex);
+    const totalPlayers = this.store.countActivePlayers();
+    const correctCount = answers.filter((a) => a.isCorrect === true).length;
+
+    const stats: RevealedQuestion['stats'] = {
+      answeredCount: answers.length,
+      totalPlayers,
+      correctCount,
+    };
+
+    const revealed: RevealedQuestion = {
+      questionIndex: meta.questionIndex,
+      type: q.type,
+      ...(q.explanation ? { explanation: q.explanation } : {}),
+      stats,
+    };
+
+    if (q.type === 'ABCD' || q.type === 'CHECK') {
+      const opts = q.answers as ABCDAnswer[];
+      const counts = new Array<number>(opts.length).fill(0);
+      for (const a of answers) {
+        try {
+          const sub = JSON.parse(a.submissionJson) as AnswerSubmission;
+          if (sub.type === 'ABCD' && sub.choice >= 0 && sub.choice < counts.length) {
+            counts[sub.choice]! += 1;
+          } else if (sub.type === 'CHECK') {
+            for (const c of new Set(sub.choices)) {
+              if (c >= 0 && c < counts.length) counts[c]! += 1;
+            }
+          }
+        } catch {
+          // ignore corrupted row
+        }
+      }
+      stats.optionCounts = counts;
+      revealed.correctIndices = opts.flatMap((o, idx) => (o.right ? [idx] : []));
+    } else if (q.type === 'VOTING') {
+      const opts = q.answers as VotingAnswer[];
+      const counts = new Array<number>(opts.length).fill(0);
+      for (const a of answers) {
+        try {
+          const sub = JSON.parse(a.submissionJson) as AnswerSubmission;
+          if (sub.type === 'VOTING' && sub.choice >= 0 && sub.choice < counts.length) {
+            counts[sub.choice]! += 1;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      stats.optionCounts = counts;
+    } else if (q.type === 'TEXT') {
+      const accepted = q.answers as TextAnswer[];
+      revealed.acceptedTexts = accepted.map((a) => a.answer);
+      const tally = new Map<string, number>();
+      for (const a of answers) {
+        const key = a.answerDisplay.slice(0, 60);
+        tally.set(key, (tally.get(key) ?? 0) + 1);
+      }
+      stats.topTextAnswers = Array.from(tally.entries())
+        .map(([text, count]) => ({ text, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8);
+    } else if (q.type === 'ORDER') {
+      const items = q.answers as OrderAnswer[];
+      revealed.correctOrder = items.map((i) => i.answer);
+    }
+
+    return revealed;
+  }
+
+  getHostSnapshot(connectedPlayerIds: Set<string>): RoomSnapshotForHost | null {
+    const meta = this.store.getMeta();
+    if (!meta) return null;
+    const totalQuestions = this.store.getQuestionCount();
+    const q = meta.questionIndex >= 0 ? this.store.getQuestion(meta.questionIndex) : null;
+    const orderMapping = parseOrderMapping(meta.orderTokensJson);
+
+    const players: PlayerSummary[] = this.store
+      .listActivePlayers()
+      .sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || a.joinedAt - b.joinedAt)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        score: p.score,
+        correctCount: p.correctCount,
+        streak: p.streak,
+        connected: connectedPlayerIds.has(p.id),
+        lastPoints: p.lastQuestionIdx === meta.questionIndex ? p.lastPoints : 0,
+        lastCorrect: p.lastQuestionIdx === meta.questionIndex ? p.lastCorrect : null,
+      }));
+
+    return {
+      role: 'host',
+      pin: meta.pin,
+      title: meta.title,
+      phase: meta.phase,
+      locked: meta.locked,
+      settings: meta.settings,
+      questionIndex: meta.questionIndex,
+      totalQuestions,
+      questionStartedAt: meta.questionStartedAt,
+      questionEndsAt: meta.questionEndsAt,
+      pausedRemainingMs: meta.pausedRemainingMs,
+      currentQuestion:
+        q && (meta.phase === 'QUESTION' || meta.phase === 'REVEAL')
+          ? buildPublicQuestion(q, meta.questionIndex, totalQuestions, meta.settings.showAnswersOnPhone, orderMapping)
+          : null,
+      revealed: this.buildRevealed(meta),
+      answeredCount:
+        meta.questionIndex >= 0 ? this.store.getAnswersForQuestion(meta.questionIndex).length : 0,
+      players,
+      expiresAt: meta.expiresAt,
+    };
+  }
+
+  getPlayerSnapshot(playerId: string): RoomSnapshotForPlayer | null {
+    const meta = this.store.getMeta();
+    if (!meta) return null;
+    const me = this.store.getPlayer(playerId);
+    if (!me || me.kicked) return null;
+
+    const sorted = this.store
+      .listActivePlayers()
+      .sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || a.joinedAt - b.joinedAt);
+    const rank = sorted.findIndex((p) => p.id === me.id) + 1;
+    const totalQuestions = this.store.getQuestionCount();
+    const q = meta.questionIndex >= 0 ? this.store.getQuestion(meta.questionIndex) : null;
+    const orderMapping = parseOrderMapping(meta.orderTokensJson);
+    const myAns =
+      meta.questionIndex >= 0 ? this.store.getPlayerAnswer(me.id, meta.questionIndex) : null;
+
+    const isRevealed = meta.phase === 'REVEAL' || meta.phase === 'LEADERBOARD';
+
+    return {
+      role: 'player',
+      pin: meta.pin,
+      title: meta.title,
+      phase: meta.phase,
+      locked: meta.locked,
+      playerId: me.id,
+      playerName: me.name,
+      score: me.score,
+      rank,
+      totalPlayers: sorted.length,
+      streak: me.streak,
+      questionIndex: meta.questionIndex,
+      totalQuestions,
+      questionEndsAt: meta.questionEndsAt,
+      pausedRemainingMs: meta.pausedRemainingMs,
+      currentQuestion:
+        q && (meta.phase === 'QUESTION' || meta.phase === 'REVEAL')
+          ? buildPublicQuestion(q, meta.questionIndex, totalQuestions, meta.settings.showAnswersOnPhone, orderMapping)
+          : null,
+      hasAnswered: Boolean(myAns),
+      myLastResult: isRevealed
+        ? {
+            isCorrect: myAns ? myAns.isCorrect : q?.type === 'VOTING' ? null : false,
+            points: myAns ? myAns.points : 0,
+            totalScore: me.score,
+            rank,
+          }
+        : null,
+      revealed: isRevealed ? this.buildRevealed(meta) : null,
+      topPlayers:
+        meta.phase === 'LEADERBOARD' || meta.phase === 'FINISHED'
+          ? sorted.slice(0, 5).map((p, i) => ({ name: p.name, score: p.score, rank: i + 1 }))
+          : [],
+    };
+  }
+
+  buildExportPayload(): RoomExportPayload | null {
+    const meta = this.store.getMeta();
+    if (!meta) return null;
+    const playersList = this.store.listActivePlayers();
+    const nameById = new Map(playersList.map((p) => [p.id, p.name]));
+
+    const answers: RoomExportAnswer[] = this.store
+      .getAllAnswers()
+      .filter((a) => nameById.has(a.playerId))
+      .map((a) => ({
+        playerId: a.playerId,
+        playerName: nameById.get(a.playerId)!,
+        questionIndex: a.questionIndex,
+        answerDisplay: a.answerDisplay,
+        isCorrect: a.isCorrect,
+        points: a.points,
+        elapsedMs: a.elapsedMs,
+      }));
+
+    return {
+      title: meta.title,
+      pin: meta.pin,
+      exportedAt: new Date().toISOString(),
+      questionCount: this.store.getQuestionCount(),
+      questions: this.store.getAllQuestionsMeta(),
+      players: playersList
+        .sort((a, b) => b.score - a.score || b.correctCount - a.correctCount)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          score: p.score,
+          correctCount: p.correctCount,
+          streak: p.streak,
+          connected: false,
+          lastPoints: p.lastPoints,
+          lastCorrect: p.lastCorrect,
+        })),
+      answers,
+    };
+  }
+
+  async wipeRoom(): Promise<void> {
+    await this.store.wipeAll();
+  }
+
+  async handleAlarm(now = Date.now()): Promise<boolean> {
+    const meta = this.store.getMeta();
+    if (!meta || meta.expiresAt <= now) {
+      await this.store.wipeAll();
+      return true;
+    }
+    await this.store.scheduleAlarm(meta.expiresAt);
+    return false;
+  }
+
+  private async touch(meta: StoredRoomMeta, now: number): Promise<void> {
+    meta.lastActivityAt = now;
+    meta.expiresAt = now + LIMITS.ROOM_IDLE_TTL_MS;
+    this.store.saveMeta(meta);
+    await this.store.scheduleAlarm(meta.expiresAt);
+  }
+}
