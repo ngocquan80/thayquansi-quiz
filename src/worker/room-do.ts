@@ -20,7 +20,7 @@ import {
   type StoredPlayer,
   type StoredRoomMeta,
 } from './room-engine';
-import { logEvent } from './security';
+import { buildSecurityHeaders, logEvent } from './security';
 
 interface SocketAttachment {
   authed: boolean;
@@ -52,7 +52,8 @@ class SqliteRoomStore implements RoomStorageAdapter {
         created_at INTEGER NOT NULL,
         last_activity_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
-        order_tokens_json TEXT
+        order_tokens_json TEXT,
+        scored_question_index INTEGER NOT NULL DEFAULT -1
       );
       CREATE TABLE IF NOT EXISTS room_questions (
         idx INTEGER PRIMARY KEY,
@@ -87,8 +88,19 @@ class SqliteRoomStore implements RoomStorageAdapter {
     `);
   }
 
+  private hasMetaTable(): boolean {
+    if (this.ctx.storage.sql.databaseSize === 0) return false;
+    const rows = this.ctx.storage.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'room_meta'",
+      )
+      .toArray();
+    return rows.length > 0;
+  }
+
   getMeta(): StoredRoomMeta | null {
-    this.ensureSchema();
+    // CRITICAL: Read-only check so unknown PIN probes never create SQLite tables or rows
+    if (!this.hasMetaTable()) return null;
     const rows = this.ctx.storage.sql
       .exec<{
         pin: string;
@@ -105,6 +117,7 @@ class SqliteRoomStore implements RoomStorageAdapter {
         last_activity_at: number;
         expires_at: number;
         order_tokens_json: string | null;
+        scored_question_index: number;
       }>('SELECT * FROM room_meta WHERE id = 1')
       .toArray();
     const r = rows[0];
@@ -124,6 +137,7 @@ class SqliteRoomStore implements RoomStorageAdapter {
       lastActivityAt: r.last_activity_at,
       expiresAt: r.expires_at,
       orderTokensJson: r.order_tokens_json,
+      scoredQuestionIndex: typeof r.scored_question_index === 'number' ? r.scored_question_index : -1,
     };
   }
 
@@ -133,8 +147,8 @@ class SqliteRoomStore implements RoomStorageAdapter {
       `INSERT INTO room_meta (
         id, pin, title, host_token_hash, settings_json, phase, locked,
         question_index, question_started_at, question_ends_at, paused_remaining_ms,
-        created_at, last_activity_at, expires_at, order_tokens_json
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        created_at, last_activity_at, expires_at, order_tokens_json, scored_question_index
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         pin = excluded.pin,
         title = excluded.title,
@@ -149,7 +163,8 @@ class SqliteRoomStore implements RoomStorageAdapter {
         created_at = excluded.created_at,
         last_activity_at = excluded.last_activity_at,
         expires_at = excluded.expires_at,
-        order_tokens_json = excluded.order_tokens_json`,
+        order_tokens_json = excluded.order_tokens_json,
+        scored_question_index = excluded.scored_question_index`,
       meta.pin,
       meta.title,
       meta.hostTokenHash,
@@ -164,6 +179,7 @@ class SqliteRoomStore implements RoomStorageAdapter {
       meta.lastActivityAt,
       meta.expiresAt,
       meta.orderTokensJson,
+      meta.scoredQuestionIndex,
     );
   }
 
@@ -418,18 +434,16 @@ class SqliteRoomStore implements RoomStorageAdapter {
 export class QuizRoomDO extends DurableObject<Env> {
   private readonly store: SqliteRoomStore;
   private readonly engine: QuizRoomEngine;
+  private wiped = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.store = new SqliteRoomStore(ctx);
     this.engine = new QuizRoomEngine(this.store);
 
-    // Handle lightweight heartbeat pings at the edge without waking the hibernated DO
+    // Handle lightweight heartbeat pings at the edge without waking the hibernated DO.
+    // Do NOT create SQLite tables in constructor so probing random PINs writes 0 bytes!
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
-
-    ctx.blockConcurrencyWhile(async () => {
-      this.store.ensureSchema();
-    });
   }
 
   async initRoom(params: {
@@ -438,6 +452,7 @@ export class QuizRoomDO extends DurableObject<Env> {
     questions: QuizQuestion[];
     settings: RoomSettings;
   }) {
+    this.wiped = false;
     const res = await this.engine.initRoom(params);
     if (res.ok) {
       logEvent('room_created', { questionCount: params.questions.length });
@@ -462,12 +477,26 @@ export class QuizRoomDO extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
+    const secHeaders = buildSecurityHeaders(this.env.ROBOTS_NOINDEX !== 'false', false);
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
-      return new Response('Yêu cầu nâng cấp WebSocket.', { status: 426 });
+      return new Response('Yêu cầu nâng cấp WebSocket.', { status: 426, headers: secHeaders });
     }
     const status = this.engine.getPublicStatus();
     if (!status.exists) {
-      return new Response('Phòng không tồn tại hoặc đã tự xóa.', { status: 404 });
+      return new Response('Phòng không tồn tại hoặc đã tự xóa.', { status: 404, headers: secHeaders });
+    }
+
+    const sockets = this.ctx.getWebSockets();
+    if (sockets.length >= LIMITS.MAX_TOTAL_WS_PER_ROOM) {
+      return new Response('Phòng đang đầy kết nối.', { status: 503, headers: secHeaders });
+    }
+    let unauthCount = 0;
+    for (const s of sockets) {
+      const a = s.deserializeAttachment() as SocketAttachment | null;
+      if (!a?.authed) unauthCount++;
+    }
+    if (unauthCount >= LIMITS.MAX_UNAUTH_WS_PER_ROOM) {
+      return new Response('Quá nhiều kết nối chờ xác thực.', { status: 503, headers: secHeaders });
     }
 
     const pair = new WebSocketPair();
@@ -481,12 +510,41 @@ export class QuizRoomDO extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const att = (ws.deserializeAttachment() as SocketAttachment | null) ?? {
+      authed: false,
+      role: null,
+      playerId: null,
+    };
+
+    // Enforce frame size cap BEFORE decoding ArrayBuffer to prevent DoS allocations
+    const byteLen = typeof message === 'string' ? message.length : message.byteLength;
+    if (byteLen > LIMITS.MAX_WS_MESSAGE_BYTES) {
+      if (!att.authed) {
+        try {
+          ws.close(4401, 'Unauthorized');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      this.sendSafe(ws, { type: 'error', code: 'msg_too_large', message: 'Tin nhắn quá lớn.' });
+      return;
+    }
+
     const rawStr =
       typeof message === 'string'
         ? message
         : new TextDecoder('utf-8', { fatal: false, ignoreBOM: false }).decode(message);
 
     if (rawStr.length > LIMITS.MAX_WS_MESSAGE_BYTES) {
+      if (!att.authed) {
+        try {
+          ws.close(4401, 'Unauthorized');
+        } catch {
+          // ignore
+        }
+        return;
+      }
       this.sendSafe(ws, { type: 'error', code: 'msg_too_large', message: 'Tin nhắn quá lớn.' });
       return;
     }
@@ -495,16 +553,27 @@ export class QuizRoomDO extends DurableObject<Env> {
     try {
       parsed = JSON.parse(rawStr);
     } catch {
+      if (!att.authed) {
+        try {
+          ws.close(4401, 'Unauthorized');
+        } catch {
+          // ignore
+        }
+        return;
+      }
       this.sendSafe(ws, { type: 'error', code: 'bad_json', message: 'Dữ liệu không hợp lệ.' });
       return;
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-
-    const att = (ws.deserializeAttachment() as SocketAttachment | null) ?? {
-      authed: false,
-      role: null,
-      playerId: null,
-    };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (!att.authed) {
+        try {
+          ws.close(4401, 'Unauthorized');
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
 
     // First frame MUST authenticate via token (keeps secrets out of URL query strings)
     if (!att.authed) {
@@ -554,17 +623,26 @@ export class QuizRoomDO extends DurableObject<Env> {
       return;
     }
 
-    if (att.role === 'host') {
-      await this.handleHostCommand(ws, parsed as HostCommand);
-      return;
-    }
+    try {
+      if (att.role === 'host') {
+        await this.handleHostCommand(ws, parsed as HostCommand);
+        return;
+      }
 
-    if (att.role === 'player' && att.playerId) {
-      await this.handlePlayerCommand(ws, att.playerId, parsed as PlayerCommand);
+      if (att.role === 'player' && att.playerId) {
+        await this.handlePlayerCommand(ws, att.playerId, parsed as PlayerCommand);
+      }
+    } catch {
+      this.sendSafe(ws, {
+        type: 'error',
+        code: 'command_error',
+        message: 'Không thể xử lý yêu cầu lúc này.',
+      });
     }
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
+    if (this.wiped) return;
     const att = ws.deserializeAttachment() as SocketAttachment | null;
     if (att?.authed && att.role === 'player') {
       this.broadcastHostState();
@@ -580,11 +658,17 @@ export class QuizRoomDO extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    const wiped = await this.engine.handleAlarm();
-    if (wiped) {
-      this.closeAllSockets('Phòng chơi đã tự động xóa sạch dữ liệu sau 2 giờ không hoạt động.');
+    const now = Date.now();
+    const meta = this.store.getMeta();
+    if (!meta || meta.expiresAt <= now) {
+      // Close all sockets BEFORE deleteAll() so webSocketClose never recreates SQLite tables
+      this.wiped = true;
+      this.closeAllSockets('Phòng chơi đã tự động xóa sạch dữ liệu sau thời gian không hoạt động.');
+      await this.engine.wipeRoom();
       logEvent('room_auto_wiped', { reason: 'idle_ttl' });
+      return;
     }
+    await this.store.scheduleAlarm(meta.expiresAt);
   }
 
   private async handleHostCommand(ws: WebSocket, cmd: HostCommand): Promise<void> {
@@ -663,8 +747,10 @@ export class QuizRoomDO extends DurableObject<Env> {
         return;
       }
       case 'close_room': {
-        await this.engine.wipeRoom();
+        // Close all sockets BEFORE deleteAll() so webSocketClose never recreates empty tables
+        this.wiped = true;
         this.closeAllSockets('Giáo viên đã đóng phòng. Toàn bộ dữ liệu phiên chơi đã được xóa sạch.');
+        await this.engine.wipeRoom();
         logEvent('room_closed_and_wiped', { reason: 'host_action' });
         return;
       }

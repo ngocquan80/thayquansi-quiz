@@ -202,6 +202,182 @@ export function validateQuizDeckForLive(
   };
 }
 
+export function sanitizeImportedJsonDeck(
+  raw: unknown,
+  fallbackTitle: string,
+): { ok: true; deck: QuizDeck; warnings: string[] } | { ok: false; message: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, message: 'Tệp JSON không phải là một đối tượng bộ đề hợp lệ.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.questions) || obj.questions.length === 0) {
+    return { ok: false, message: 'Tệp JSON không chứa danh sách câu hỏi hợp lệ.' };
+  }
+
+  const warnings: string[] = [];
+  const cleanQuestions: QuizQuestion[] = [];
+  const limit = Math.min(obj.questions.length, LIMITS.MAX_IMPORT_QUESTIONS);
+  if (obj.questions.length > LIMITS.MAX_IMPORT_QUESTIONS) {
+    warnings.push(`Chỉ nhập tối đa ${LIMITS.MAX_IMPORT_QUESTIONS} câu đầu tiên.`);
+  }
+
+  for (let i = 0; i < limit; i++) {
+    const qRaw = obj.questions[i];
+    if (!qRaw || typeof qRaw !== 'object' || Array.isArray(qRaw)) {
+      warnings.push(`Bỏ qua câu ${i + 1}: sai định dạng.`);
+      continue;
+    }
+    const q = qRaw as Record<string, unknown>;
+    const qType = typeof q.type === 'string' ? (q.type.toUpperCase() as QuizQuestionType) : 'ABCD';
+    if (!SUPPORTED_QUESTION_TYPES.includes(qType)) {
+      warnings.push(`Bỏ qua câu ${i + 1}: dạng "${String(q.type)}" không được hỗ trợ.`);
+      continue;
+    }
+    const questionText =
+      typeof q.question === 'string' ? q.question.trim().slice(0, LIMITS.MAX_QUESTION_TEXT_LENGTH) : '';
+    if (!questionText) {
+      warnings.push(`Bỏ qua câu ${i + 1}: trống nội dung câu hỏi.`);
+      continue;
+    }
+    if (!Array.isArray(q.answers)) {
+      warnings.push(`Bỏ qua câu ${i + 1}: thiếu đáp án.`);
+      continue;
+    }
+
+    const timeNum = Number(q.time);
+    const time = String(
+      Number.isFinite(timeNum)
+        ? Math.max(LIMITS.MIN_TIME_SEC, Math.min(LIMITS.MAX_TIME_SEC, Math.round(timeNum)))
+        : LIMITS.DEFAULT_TIME_SEC,
+    );
+
+    let answers: QuizQuestion['answers'];
+    if (qType === 'ABCD' || qType === 'CHECK') {
+      const list: ABCDAnswer[] = q.answers
+        .slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
+        .map((a) => ({
+          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
+          right: Boolean(a.right),
+        }))
+        .filter((a) => a.answer.length > 0);
+      if (list.length < LIMITS.MIN_OPTIONS_CHOICE) {
+        warnings.push(`Bỏ qua câu ${i + 1}: cần ít nhất 2 lựa chọn.`);
+        continue;
+      }
+      if (!list.some((a) => a.right)) {
+        list[0]!.right = true;
+        warnings.push(`Câu ${i + 1} chưa đánh dấu đáp án đúng, tạm chọn phương án A.`);
+      }
+      answers = list;
+    } else if (qType === 'TEXT') {
+      const list: TextAnswer[] = q.answers
+        .slice(0, 12)
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
+        .map((a) => ({
+          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
+          case_sensitive: Boolean(a.case_sensitive),
+        }))
+        .filter((a) => a.answer.length > 0);
+      if (list.length < 1) {
+        warnings.push(`Bỏ qua câu ${i + 1}: thiếu đáp án trả lời ngắn.`);
+        continue;
+      }
+      answers = list;
+    } else if (qType === 'VOTING') {
+      const list: VotingAnswer[] = q.answers
+        .slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
+        .map((a) => ({
+          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
+        }))
+        .filter((a) => a.answer.length > 0);
+      if (list.length < LIMITS.MIN_OPTIONS_CHOICE) {
+        warnings.push(`Bỏ qua câu ${i + 1}: cần ít nhất 2 phương án bình chọn.`);
+        continue;
+      }
+      answers = list;
+    } else {
+      const list: OrderAnswer[] = q.answers
+        .slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
+        .map((a, idx) => ({
+          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
+          id: idx,
+        }))
+        .filter((a) => a.answer.length > 0);
+      if (list.length < LIMITS.MIN_OPTIONS_CHOICE) {
+        warnings.push(`Bỏ qua câu ${i + 1}: cần ít nhất 2 mục sắp xếp.`);
+        continue;
+      }
+      answers = list;
+    }
+
+    let safeImage: string | null = null;
+    if (typeof q.image === 'string' && q.image.trim().length > 0) {
+      const parsed = parseDataImageUrl(q.image);
+      if (!parsed) {
+        warnings.push(`Câu ${i + 1}: đã loại bỏ ảnh không hợp lệ (chỉ chấp nhận JPEG/PNG/WebP/GIF, chặn SVG/URL ngoài).`);
+      } else if (parsed.bytes.length > LIMITS.MAX_IMPORT_IMAGE_BYTES) {
+        warnings.push(`Câu ${i + 1}: đã bỏ ảnh vượt quá 10 MiB.`);
+      } else {
+        safeImage = q.image.trim();
+      }
+    }
+
+    const explanation =
+      typeof q.explanation === 'string' && q.explanation.trim()
+        ? q.explanation.trim().slice(0, LIMITS.MAX_EXPLANATION_LENGTH)
+        : undefined;
+
+    const mult =
+      typeof q.score_multiplier === 'number' &&
+      Number.isFinite(q.score_multiplier) &&
+      q.score_multiplier > 0 &&
+      q.score_multiplier <= 3
+        ? q.score_multiplier
+        : 1;
+
+    cleanQuestions.push({
+      id: typeof q.id === 'string' && q.id.trim() ? q.id.trim().slice(0, 40) : `q_${cleanQuestions.length + 1}`,
+      question: questionText,
+      time,
+      type: qType,
+      answers,
+      image: safeImage,
+      ...(explanation ? { explanation } : {}),
+      score_multiplier: mult,
+    });
+  }
+
+  if (cleanQuestions.length === 0) {
+    return { ok: false, message: 'Không tìm thấy câu hỏi hợp lệ nào trong tệp JSON.' };
+  }
+
+  const now = new Date().toISOString();
+  const title =
+    typeof obj.title === 'string' && obj.title.trim()
+      ? obj.title.trim().slice(0, LIMITS.MAX_TITLE_LENGTH)
+      : fallbackTitle.trim().slice(0, LIMITS.MAX_TITLE_LENGTH) || 'Bộ đề nhập từ JSON';
+  const description =
+    typeof obj.description === 'string' ? obj.description.trim().slice(0, LIMITS.MAX_DESC_LENGTH) : '';
+
+  return {
+    ok: true,
+    deck: {
+      id: `deck_${typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36)}`,
+      title,
+      description,
+      public: false,
+      questions: cleanQuestions,
+      cover_image: null,
+      created_at: now,
+      updated_at: now,
+    },
+    warnings,
+  };
+}
+
 export function createEmptyDeck(title = 'Bộ đề mới'): QuizDeck {
   const now = new Date().toISOString();
   return {

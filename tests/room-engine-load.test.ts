@@ -227,4 +227,157 @@ describe('QuizRoomEngine — 60-student load, anti-leak, auth, and zero-retentio
     expect(store.players.size).toBe(0);
     expect(store.questions).toHaveLength(0);
   });
+
+  it('prevents pre-reveal answer oracle (C-2), rejects malformed submissions & strips junk (C-3)', async () => {
+    const store = new MemoryRoomStore();
+    const engine = new QuizRoomEngine(store);
+    const t0 = 1_700_000_000_000;
+    const deck = SAMPLE_DECKS[0]!;
+
+    await engine.initRoom({
+      pin: '112233',
+      title: deck.title,
+      questions: deck.questions,
+      settings: DEFAULT_ROOM_SETTINGS,
+      now: t0,
+    });
+    const j1 = await engine.joinPlayer({ name: 'Lan', now: t0 + 10 });
+    expect(j1.ok).toBe(true);
+    if (!j1.ok) return;
+
+    await engine.startOrNextQuestion(t0 + 1000);
+
+    // C-3: malformed WS submissions MUST return ok:false without throwing
+    const badPayloads: unknown[] = [
+      { type: 'ABCD', choice: 0.5 },
+      { type: 'ABCD', choice: '1' },
+      { type: 'ABCD' },
+      { type: 'CHECK', choices: [0, 1] }, // wrong type for ABCD question
+      { type: 'TEXT' },
+      { type: 'ORDER', tokens: null },
+      null,
+      ['ABCD'],
+    ];
+    for (const bad of badPayloads) {
+      const r = await engine.submitAnswer({
+        playerId: j1.playerId,
+        questionIndex: 0,
+        submission: bad,
+        now: t0 + 1500,
+      });
+      expect(r.ok).toBe(false);
+    }
+
+    // Valid submission padded with 12 KiB of junk properties -> stripped before persistence
+    const bloated = {
+      type: 'ABCD',
+      choice: 1, // right answer for SAMPLE_DECKS[0] Q0
+      junk: 'x'.repeat(12_000),
+    };
+    const okSub = await engine.submitAnswer({
+      playerId: j1.playerId,
+      questionIndex: 0,
+      submission: bloated,
+      now: t0 + 2000,
+    });
+    expect(okSub.ok).toBe(true);
+    const storedAns = store.getPlayerAnswer(j1.playerId, 0)!;
+    expect(storedAns.submissionJson).toBe('{"type":"ABCD","choice":1}');
+
+    // C-2: BEFORE revealAnswer(), student snapshot MUST NOT leak score or streak!
+    await engine.togglePause(t0 + 2500);
+    const midSnap = engine.getPlayerSnapshot(j1.playerId)!;
+    expect(midSnap.hasAnswered).toBe(true);
+    expect(midSnap.score).toBe(0);
+    expect(midSnap.streak).toBe(0);
+    expect(midSnap.myLastResult).toBeNull();
+
+    // AFTER revealAnswer(), score/streak update once and NEVER double-count on leaderboard
+    await engine.revealAnswer(t0 + 3000);
+    const revSnap = engine.getPlayerSnapshot(j1.playerId)!;
+    expect(revSnap.score).toBeGreaterThan(0);
+    expect(revSnap.streak).toBe(1);
+    expect(revSnap.myLastResult?.isCorrect).toBe(true);
+
+    const scoreAfterReveal = revSnap.score;
+    await engine.showLeaderboard(t0 + 3500);
+    expect(engine.getPlayerSnapshot(j1.playerId)!.score).toBe(scoreAfterReveal);
+  });
+
+  it('enforces strict 60-player cap under concurrent joinPlayer burst and 1-winner initRoom (C-4)', async () => {
+    const store = new MemoryRoomStore();
+    const engine = new QuizRoomEngine(store);
+    const t0 = 1_700_000_000_000;
+    const deck = SAMPLE_DECKS[0]!;
+
+    // 5 concurrent initRoom calls on same PIN -> only 1 succeeds
+    const initResults = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        engine.initRoom({
+          pin: '554433',
+          title: deck.title,
+          questions: deck.questions,
+          settings: DEFAULT_ROOM_SETTINGS,
+          now: t0,
+        }),
+      ),
+    );
+    expect(initResults.filter((r) => r.ok)).toHaveLength(1);
+
+    // 75 concurrent joinPlayer calls -> exactly 60 succeed, 15 fail with room_full
+    const joinResults = await Promise.all(
+      Array.from({ length: 75 }, (_, i) =>
+        engine.joinPlayer({ name: `HS Burst ${i + 1}`, now: t0 + 100 }),
+      ),
+    );
+    const okCount = joinResults.filter((r) => r.ok).length;
+    const fullCount = joinResults.filter((r) => !r.ok && r.code === 'room_full').length;
+    expect(okCount).toBe(LIMITS.MAX_PLAYERS_PER_ROOM);
+    expect(fullCount).toBe(15);
+    expect(store.countActivePlayers()).toBe(LIMITS.MAX_PLAYERS_PER_ROOM);
+  });
+
+  it('clamps room lifetime to absolute 4h cap and prevents FINISHED reconnect TTL extension (C-6)', async () => {
+    const store = new MemoryRoomStore();
+    const engine = new QuizRoomEngine(store);
+    const t0 = 1_700_000_000_000;
+
+    await engine.initRoom({
+      pin: '778899',
+      title: 'Hard TTL test',
+      questions: SAMPLE_DECKS[1]!.questions,
+      settings: DEFAULT_ROOM_SETTINGS,
+      now: t0,
+    });
+    const j1 = await engine.joinPlayer({ name: 'Huy', now: t0 + 1000 });
+    expect(j1.ok).toBe(true);
+    if (!j1.ok) return;
+
+    // Repeated reconnects across 3.5 hours cannot push expiresAt past t0 + 4h
+    await engine.joinPlayer({
+      name: 'Huy',
+      reconnectPlayerId: j1.playerId,
+      reconnectToken: j1.playerToken,
+      now: t0 + 1.5 * 60 * 60 * 1000,
+    });
+    await engine.joinPlayer({
+      name: 'Huy',
+      reconnectPlayerId: j1.playerId,
+      reconnectToken: j1.playerToken,
+      now: t0 + 3.2 * 60 * 60 * 1000,
+    });
+    expect(store.meta!.expiresAt).toBe(t0 + LIMITS.MAX_ROOM_LIFETIME_MS);
+
+    // Once FINISHED, student reconnect must NOT extend expiresAt
+    await engine.finishGame(t0 + 3.25 * 60 * 60 * 1000);
+    const expiryAfterFinish = store.meta!.expiresAt;
+    const finRecon = await engine.joinPlayer({
+      name: 'Huy',
+      reconnectPlayerId: j1.playerId,
+      reconnectToken: j1.playerToken,
+      now: t0 + 3.5 * 60 * 60 * 1000,
+    });
+    expect(finRecon.ok && finRecon.reconnected).toBe(true);
+    expect(store.meta!.expiresAt).toBe(expiryAfterFinish);
+  });
 });

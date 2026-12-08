@@ -99,7 +99,10 @@ export const LIMITS = {
   MAX_LIVE_TOTAL_MEDIA_BYTES: 5 * 1024 * 1024,
   MAX_IMPORT_IMAGE_BYTES: 10 * 1024 * 1024,
   MAX_CREATE_BODY_BYTES: 7_500_000,
-  ROOM_IDLE_TTL_MS: 2 * 60 * 60 * 1000, // 2 hours
+  ROOM_IDLE_TTL_MS: 2 * 60 * 60 * 1000, // 2 hours idle TTL
+  MAX_ROOM_LIFETIME_MS: 4 * 60 * 60 * 1000, // 4 hours absolute hard cap from creation
+  MAX_TOTAL_WS_PER_ROOM: 75, // 60 players + host + reconnect headroom
+  MAX_UNAUTH_WS_PER_ROOM: 15,
   MAX_TITLE_LENGTH: 140,
   MAX_DESC_LENGTH: 500,
   MAX_NAME_LENGTH: 36,

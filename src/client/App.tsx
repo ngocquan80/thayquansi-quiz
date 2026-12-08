@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { decodeCqa, encodeCqa } from '../shared/cqa';
 import type { AppPublicConfig, QuizDeck } from '../shared/types';
-import { createEmptyDeck } from '../shared/validation';
+import { createEmptyDeck, sanitizeImportedJsonDeck } from '../shared/validation';
 import { LaunchLiveModal } from './components/LaunchLiveModal';
 import { fetchPublicConfig } from './lib/api';
 import { importExcelQuestions } from './lib/excel';
@@ -156,24 +156,22 @@ export function App() {
         if (file.size > 15 * 1024 * 1024) {
           throw new Error('Tệp JSON vượt quá 15 MiB.');
         }
-        const raw = JSON.parse(await file.text()) as Partial<QuizDeck>;
-        if (!Array.isArray(raw.questions) || raw.questions.length === 0) {
-          throw new Error('Tệp JSON không chứa danh sách câu hỏi hợp lệ.');
+        const raw: unknown = JSON.parse(await file.text());
+        const sanitized = sanitizeImportedJsonDeck(raw, file.name.replace(/\.json$/i, ''));
+        if (!sanitized.ok) {
+          throw new Error(sanitized.message);
         }
-        const now = new Date().toISOString();
-        const deck: QuizDeck = {
-          id: `deck_${crypto.randomUUID ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36)}`,
-          title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : file.name,
-          description: typeof raw.description === 'string' ? raw.description : '',
-          public: false,
-          questions: raw.questions,
-          cover_image: null,
-          created_at: now,
-          updated_at: now,
-        };
-        await saveLocalDeck(deck);
+        for (const q of sanitized.deck.questions) {
+          if (q.image) {
+            q.image = await compressDeckImagesIfNeeded(q.image);
+          }
+        }
+        await saveLocalDeck(sanitized.deck);
         await refreshDecks();
-        navigate({ screen: 'editor', deck, tab: 'visual' }, '/soan');
+        const warnText =
+          sanitized.warnings.length > 0 ? ` (${sanitized.warnings.length} lưu ý: ${sanitized.warnings[0]})` : '';
+        setImportNotice(`Đã nhập "${sanitized.deck.title}" (${sanitized.deck.questions.length} câu).${warnText}`);
+        navigate({ screen: 'editor', deck: sanitized.deck, tab: 'visual' }, '/soan');
       } else {
         throw new Error('Chỉ hỗ trợ tệp .cqa (ClassQuiz), .xlsx (Excel) hoặc .json.');
       }

@@ -1,18 +1,80 @@
 // SPDX-FileCopyrightText: 2026 Nguyen Ngoc Quan (thayquansi.id.vn)
 // SPDX-License-Identifier: MPL-2.0
 
-import type {
-  ABCDAnswer,
-  AnswerSubmission,
-  OrderAnswer,
-  QuizQuestion,
-  RoomExportPayload,
-  RoomSettings,
-  TextAnswer,
-  VotingAnswer,
+import {
+  LIMITS,
+  type ABCDAnswer,
+  type AnswerSubmission,
+  type OrderAnswer,
+  type QuizQuestion,
+  type RoomExportPayload,
+  type RoomSettings,
+  type TextAnswer,
+  type VotingAnswer,
 } from './types';
 
 export const BASE_QUESTION_POINTS = 1000;
+
+/**
+ * Strictly validates and strips untrusted WebSocket answer payloads against the active question.
+ * Returns null if shape, type, bounds, or element types are invalid.
+ */
+export function sanitizeAnswerSubmission(
+  raw: unknown,
+  question: QuizQuestion,
+): AnswerSubmission | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.type !== question.type) return null;
+
+  if (question.type === 'ABCD' || question.type === 'VOTING') {
+    const choice = obj.choice;
+    if (
+      typeof choice !== 'number' ||
+      !Number.isInteger(choice) ||
+      choice < 0 ||
+      choice >= question.answers.length
+    ) {
+      return null;
+    }
+    return question.type === 'ABCD'
+      ? { type: 'ABCD', choice }
+      : { type: 'VOTING', choice };
+  }
+
+  if (question.type === 'CHECK') {
+    if (!Array.isArray(obj.choices) || obj.choices.length > question.answers.length * 2) {
+      return null;
+    }
+    const cleanSet = new Set<number>();
+    for (const c of obj.choices) {
+      if (typeof c !== 'number' || !Number.isInteger(c) || c < 0 || c >= question.answers.length) {
+        return null;
+      }
+      cleanSet.add(c);
+    }
+    return { type: 'CHECK', choices: Array.from(cleanSet).sort((a, b) => a - b) };
+  }
+
+  if (question.type === 'TEXT') {
+    if (typeof obj.text !== 'string') return null;
+    return {
+      type: 'TEXT',
+      text: obj.text.trim().slice(0, LIMITS.MAX_TEXT_SUBMISSION_LENGTH),
+    };
+  }
+
+  // ORDER
+  if (!Array.isArray(obj.tokens) || obj.tokens.length !== question.answers.length) {
+    return null;
+  }
+  const tokens: string[] = [];
+  for (const t of obj.tokens) {
+    if (typeof t !== 'string' || t.length === 0 || t.length > 32) return null;
+    tokens.push(t);
+  }
+  return { type: 'ORDER', tokens };
+}
 
 export function normalizeTextAnswer(raw: string, caseSensitive: boolean): string {
   const cleaned = raw.normalize('NFC').trim().replace(/\s+/g, ' ');
@@ -56,7 +118,13 @@ export function gradeAnswer(
 
   if (question.type === 'VOTING') {
     const opts = question.answers as VotingAnswer[];
-    if (submission.type !== 'VOTING' || submission.choice < 0 || submission.choice >= opts.length) {
+    if (
+      submission.type !== 'VOTING' ||
+      typeof submission.choice !== 'number' ||
+      !Number.isInteger(submission.choice) ||
+      submission.choice < 0 ||
+      submission.choice >= opts.length
+    ) {
       return { isCorrect: null, points: 0, answerDisplay: '(Không hợp lệ)' };
     }
     return {
@@ -68,7 +136,13 @@ export function gradeAnswer(
 
   if (question.type === 'ABCD') {
     const opts = question.answers as ABCDAnswer[];
-    if (submission.type !== 'ABCD' || submission.choice < 0 || submission.choice >= opts.length) {
+    if (
+      submission.type !== 'ABCD' ||
+      typeof submission.choice !== 'number' ||
+      !Number.isInteger(submission.choice) ||
+      submission.choice < 0 ||
+      submission.choice >= opts.length
+    ) {
       return { isCorrect: false, points: 0, answerDisplay: '(Không hợp lệ)' };
     }
     const chosen = opts[submission.choice]!;
@@ -85,7 +159,7 @@ export function gradeAnswer(
 
   if (question.type === 'CHECK') {
     const opts = question.answers as ABCDAnswer[];
-    if (submission.type !== 'CHECK') {
+    if (submission.type !== 'CHECK' || !Array.isArray(submission.choices)) {
       return { isCorrect: false, points: 0, answerDisplay: '(Không hợp lệ)' };
     }
     const uniqueChoices = Array.from(
@@ -135,7 +209,7 @@ export function gradeAnswer(
 
   if (question.type === 'TEXT') {
     const accepted = question.answers as TextAnswer[];
-    if (submission.type !== 'TEXT') {
+    if (submission.type !== 'TEXT' || typeof submission.text !== 'string') {
       return { isCorrect: false, points: 0, answerDisplay: '' };
     }
     const raw = submission.text.trim().slice(0, 160);
@@ -155,7 +229,7 @@ export function gradeAnswer(
 
   // ORDER
   const items = question.answers as OrderAnswer[];
-  if (submission.type !== 'ORDER' || submission.tokens.length !== items.length) {
+  if (submission.type !== 'ORDER' || !Array.isArray(submission.tokens) || submission.tokens.length !== items.length) {
     return { isCorrect: false, points: 0, answerDisplay: '(Không hợp lệ)' };
   }
   const indices: number[] = [];

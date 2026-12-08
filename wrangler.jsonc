@@ -3,7 +3,7 @@
   "name": "thayquansi-quiz",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-08",
-  "workers_dev": true,
+  "workers_dev": false,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -28,20 +28,21 @@
     "APP_ENV": "pilot",
     "ROBOTS_NOINDEX": "true",
     "SOURCE_REPO_URL": "https://github.com/ngocquan80/thayquansi-quiz",
-    "TURNSTILE_SITE_KEY": "",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGmEnbgRX1I2ZQco",
     "TURNSTILE_HOSTNAMES": "quiz.thayquansi.id.vn",
     "TURNSTILE_DEV_BYPASS": "false"
   },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
+    "redact_query_string": true,
     "logs": {
       "enabled": true,
-      "invocation_logs": true
+      "invocation_logs": false
     },
     "traces": {
       "enabled": true,
-      "head_sampling_rate": 0.2
+      "head_sampling_rate": 0.1
     }
   }
 }

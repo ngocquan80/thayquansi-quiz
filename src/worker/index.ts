@@ -7,6 +7,7 @@ import { EphemeralRateLimiter } from './rate-limit';
 import { QuizRoomDO } from './room-do';
 import {
   PayloadTooLargeError,
+  buildSecurityHeaders,
   checkSameOrigin,
   generateRoomPin,
   isValidPin,
@@ -21,6 +22,9 @@ export { QuizRoomDO };
 const createRoomLimiter = new EphemeralRateLimiter(20, 10 * 60 * 1000, 512);
 // 200 joins / 5 min / IP so up to ~3 classrooms (60 HS each) behind one school NAT Wi-Fi can join smoothly
 const joinRoomLimiter = new EphemeralRateLimiter(200, 5 * 60 * 1000, 1024);
+// Anti-enumeration limiter for PIN lookup & WebSocket connect (still school-NAT friendly)
+const statusLookupLimiter = new EphemeralRateLimiter(120, 5 * 60 * 1000, 1024);
+const wsConnectLimiter = new EphemeralRateLimiter(250, 5 * 60 * 1000, 1024);
 
 function isNoindex(env: Env): boolean {
   return env.ROBOTS_NOINDEX !== 'false';
@@ -138,6 +142,16 @@ export default {
     // Room status lookup: GET /api/rooms/:pin
     const roomStatusMatch = /^\/api\/rooms\/(\d{6})$/.exec(url.pathname);
     if (roomStatusMatch && request.method === 'GET') {
+      const clientIp = request.headers.get('cf-connecting-ip') ?? 'unknown';
+      const rl = await statusLookupLimiter.allow(clientIp);
+      if (!rl.allowed) {
+        return jsonResponse(
+          { code: 'rate_limited', message: 'Tra cứu mã phòng quá nhanh. Vui lòng thử lại sau giây lát.' },
+          429,
+          noindex,
+          { 'Retry-After': String(rl.retryAfterSec) },
+        );
+      }
       const pin = roomStatusMatch[1]!;
       if (!isValidPin(pin)) {
         return jsonResponse({ exists: false }, 400, noindex);
@@ -194,7 +208,17 @@ export default {
     const wsMatch = /^\/ws\/(\d{6})$/.exec(url.pathname);
     if (wsMatch && request.method === 'GET') {
       if (!checkSameOrigin(request)) {
-        return new Response('Forbidden origin', { status: 403 });
+        return new Response('Forbidden origin', {
+          status: 403,
+          headers: buildSecurityHeaders(noindex, false),
+        });
+      }
+      const clientIp = request.headers.get('cf-connecting-ip') ?? 'unknown';
+      const rl = await wsConnectLimiter.allow(clientIp);
+      if (!rl.allowed) {
+        const headers = buildSecurityHeaders(noindex, false);
+        headers.set('Retry-After', String(rl.retryAfterSec));
+        return new Response('Too many WebSocket connections', { status: 429, headers });
       }
       const pin = wsMatch[1]!;
       const stub = env.QUIZ_ROOM.getByName(`pin:${pin}`);

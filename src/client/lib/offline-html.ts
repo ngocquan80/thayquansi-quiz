@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Exports a 100% self-contained single .html self-practice file (0 server, 0 external CDN, XSS-safe DOM textContent).
 
+import { parseDataImageUrl } from '../../shared/cqa';
 import type { QuizDeck } from '../../shared/types';
 
 function escapeHtmlText(str: string): string {
@@ -31,7 +32,7 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
       question: q.question,
       time: q.time,
       answers: q.answers,
-      image: q.image ?? null,
+      image: typeof q.image === 'string' && parseDataImageUrl(q.image) ? q.image.trim() : null,
       explanation: q.explanation ?? '',
     })),
   };

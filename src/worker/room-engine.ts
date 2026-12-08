@@ -5,7 +5,7 @@
 // Used identically by QuizRoomDO (SQLite Durable Object) and Vitest 60-player load tests.
 
 import { validateDisplayName } from '../shared/profanity';
-import { gradeAnswer } from '../shared/scoring';
+import { gradeAnswer, sanitizeAnswerSubmission } from '../shared/scoring';
 import {
   LIMITS,
   type ABCDAnswer,
@@ -43,6 +43,8 @@ export interface StoredRoomMeta {
   expiresAt: number;
   // Shuffled opaque ORDER token mapping for the active question only
   orderTokensJson: string | null;
+  // Highest questionIndex whose points/streak have been applied to room_players (prevents pre-reveal oracle)
+  scoredQuestionIndex: number;
 }
 
 export interface StoredPlayer {
@@ -181,17 +183,24 @@ export class QuizRoomEngine {
     settings: RoomSettings;
     now?: number;
   }): Promise<{ ok: true; hostToken: string; expiresAt: number } | { ok: false; code: string }> {
-    const existing = this.store.getMeta();
+    // Pre-compute async crypto BEFORE reading/mutating room state to avoid TOCTOU races
+    const hostToken = randomTokenHex(32);
+    const hostTokenHash = await sha256Hex(hostToken);
+
     const now = params.now ?? Date.now();
+    const existing = this.store.getMeta();
     if (existing && existing.expiresAt > now) {
       return { ok: false, code: 'pin_in_use' };
     }
     if (existing) {
       await this.store.wipeAll();
+      // Re-verify synchronously after awaiting wipeAll()
+      const afterWipe = this.store.getMeta();
+      if (afterWipe && afterWipe.expiresAt > now) {
+        return { ok: false, code: 'pin_in_use' };
+      }
     }
 
-    const hostToken = randomTokenHex(32);
-    const hostTokenHash = await sha256Hex(hostToken);
     const expiresAt = now + LIMITS.ROOM_IDLE_TTL_MS;
 
     this.store.saveMeta({
@@ -209,6 +218,7 @@ export class QuizRoomEngine {
       lastActivityAt: now,
       expiresAt,
       orderTokensJson: null,
+      scoredQuestionIndex: -1,
     });
     this.store.setQuestions(params.questions);
     await this.store.scheduleAlarm(expiresAt);
@@ -255,17 +265,29 @@ export class QuizRoomEngine {
     | { ok: true; playerId: string; playerToken: string; playerName: string; title: string; reconnected: boolean }
     | { ok: false; code: string; message: string }
   > {
+    // Pre-compute ALL async SHA-256 hashes BEFORE checking meta/capacity/lock so the
+    // check-then-insert critical section executes 100% synchronously (zero TOCTOU race).
+    const reconnectTokenHash =
+      params.reconnectPlayerId && params.reconnectToken && params.reconnectToken.length <= 128
+        ? await sha256Hex(params.reconnectToken)
+        : null;
+    const playerId = `p_${randomTokenHex(8)}`;
+    const playerToken = randomTokenHex(24);
+    const tokenHash = await sha256Hex(playerToken);
+
     const now = params.now ?? Date.now();
     const meta = this.store.getMeta();
     if (!meta || meta.expiresAt <= now) {
       return { ok: false, code: 'room_not_found', message: 'Phòng không tồn tại hoặc đã tự xóa sau khi kết thúc.' };
     }
 
-    // Attempt reconnect first (allowed even if room is locked!)
-    if (params.reconnectPlayerId && params.reconnectToken) {
-      const existing = await this.verifyPlayerToken(params.reconnectPlayerId, params.reconnectToken);
-      if (existing) {
-        await this.touch(meta, now);
+    // Attempt reconnect first (allowed even if room is locked; NEVER extends TTL once FINISHED)
+    if (params.reconnectPlayerId && params.reconnectToken && reconnectTokenHash) {
+      const existing = this.store.getPlayer(params.reconnectPlayerId);
+      if (existing && !existing.kicked && timingSafeEqualStr(reconnectTokenHash, existing.tokenHash)) {
+        if (meta.phase !== 'FINISHED') {
+          await this.touch(meta, now);
+        }
         return {
           ok: true,
           playerId: existing.id,
@@ -313,10 +335,6 @@ export class QuizRoomEngine {
       }
     }
 
-    const playerId = `p_${randomTokenHex(8)}`;
-    const playerToken = randomTokenHex(24);
-    const tokenHash = await sha256Hex(playerToken);
-
     this.store.upsertPlayer({
       id: playerId,
       name: finalName,
@@ -342,9 +360,50 @@ export class QuizRoomEngine {
     };
   }
 
+  /**
+   * Commits scores/streaks for the active question into room_players ONLY when leaving
+   * QUESTION phase (eliminates pre-reveal answer oracle via reconnect/pause snapshots).
+   */
+  private finalizeCurrentQuestion(meta: StoredRoomMeta): void {
+    if (meta.questionIndex < 0 || meta.questionIndex <= meta.scoredQuestionIndex) {
+      return;
+    }
+    const q = this.store.getQuestion(meta.questionIndex);
+    const answers = this.store.getAnswersForQuestion(meta.questionIndex);
+    const answerByPlayer = new Map(answers.map((a) => [a.playerId, a]));
+
+    for (const p of this.store.listActivePlayers()) {
+      const ans = answerByPlayer.get(p.id);
+      if (ans) {
+        p.score += ans.points;
+        if (ans.isCorrect === true) {
+          p.correctCount += 1;
+          p.streak += 1;
+        } else if (ans.isCorrect === false) {
+          p.streak = 0;
+        }
+        p.lastPoints = ans.points;
+        p.lastCorrect = ans.isCorrect;
+        p.lastQuestionIdx = meta.questionIndex;
+        this.store.upsertPlayer(p);
+      } else if (q && q.type !== 'VOTING') {
+        p.streak = 0;
+        p.lastPoints = 0;
+        p.lastCorrect = false;
+        p.lastQuestionIdx = meta.questionIndex;
+        this.store.upsertPlayer(p);
+      }
+    }
+    meta.scoredQuestionIndex = meta.questionIndex;
+  }
+
   async startOrNextQuestion(now = Date.now()): Promise<{ ok: boolean; phase?: RoomPhase; message?: string }> {
     const meta = this.store.getMeta();
     if (!meta) return { ok: false, message: 'Phòng không tồn tại.' };
+
+    if (meta.phase === 'QUESTION') {
+      this.finalizeCurrentQuestion(meta);
+    }
 
     const total = this.store.getQuestionCount();
     const nextIdx = meta.phase === 'LOBBY' ? 0 : meta.questionIndex + 1;
@@ -376,25 +435,10 @@ export class QuizRoomEngine {
   async revealAnswer(now = Date.now()): Promise<boolean> {
     const meta = this.store.getMeta();
     if (!meta || meta.phase !== 'QUESTION') return false;
+    this.finalizeCurrentQuestion(meta);
     meta.phase = 'REVEAL';
     meta.pausedRemainingMs = null;
     meta.questionEndsAt = now;
-
-    // Reset streak for players who did not answer graded questions
-    const q = this.store.getQuestion(meta.questionIndex);
-    if (q && q.type !== 'VOTING') {
-      const answeredIds = new Set(this.store.getAnswersForQuestion(meta.questionIndex).map((a) => a.playerId));
-      for (const p of this.store.listActivePlayers()) {
-        if (!answeredIds.has(p.id)) {
-          p.streak = 0;
-          p.lastPoints = 0;
-          p.lastCorrect = false;
-          p.lastQuestionIdx = meta.questionIndex;
-          this.store.upsertPlayer(p);
-        }
-      }
-    }
-
     await this.touch(meta, now);
     return true;
   }
@@ -448,6 +492,9 @@ export class QuizRoomEngine {
   async finishGame(now = Date.now()): Promise<boolean> {
     const meta = this.store.getMeta();
     if (!meta) return false;
+    if (meta.phase === 'QUESTION') {
+      this.finalizeCurrentQuestion(meta);
+    }
     meta.phase = 'FINISHED';
     meta.pausedRemainingMs = null;
     meta.questionEndsAt = null;
@@ -458,7 +505,7 @@ export class QuizRoomEngine {
   async submitAnswer(params: {
     playerId: string;
     questionIndex: number;
-    submission: AnswerSubmission;
+    submission: unknown;
     now?: number;
   }): Promise<
     | { ok: true; answeredCount: number; totalPlayers: number; allAnswered: boolean }
@@ -469,7 +516,7 @@ export class QuizRoomEngine {
     if (!meta || meta.phase !== 'QUESTION') {
       return { ok: false, code: 'not_accepting', message: 'Hiện không ở thời gian trả lời câu hỏi.' };
     }
-    if (params.questionIndex !== meta.questionIndex) {
+    if (!Number.isInteger(params.questionIndex) || params.questionIndex !== meta.questionIndex) {
       return { ok: false, code: 'wrong_question', message: 'Câu hỏi này đã đóng.' };
     }
     if (meta.pausedRemainingMs !== null) {
@@ -490,6 +537,11 @@ export class QuizRoomEngine {
       return { ok: false, code: 'missing_question', message: 'Không tìm thấy câu hỏi.' };
     }
 
+    const cleanSub = sanitizeAnswerSubmission(params.submission, q);
+    if (!cleanSub) {
+      return { ok: false, code: 'invalid_submission', message: 'Định dạng đáp án không hợp lệ.' };
+    }
+
     const limitSec = Math.max(LIMITS.MIN_TIME_SEC, Number(q.time) || LIMITS.DEFAULT_TIME_SEC);
     const remainingMs = meta.questionEndsAt !== null ? Math.max(0, meta.questionEndsAt - now) : 0;
     const elapsedMs = Math.max(0, limitSec * 1000 - remainingMs);
@@ -500,12 +552,12 @@ export class QuizRoomEngine {
       orderMap = new Map((mapping ?? []).map((m) => [m.token, m.originalIndex]));
     }
 
-    const graded = gradeAnswer(q, params.submission, elapsedMs, meta.settings, orderMap);
+    const graded = gradeAnswer(q, cleanSub, elapsedMs, meta.settings, orderMap);
 
     const inserted = this.store.insertAnswerIfAbsent({
       playerId: player.id,
       questionIndex: meta.questionIndex,
-      submissionJson: JSON.stringify(params.submission),
+      submissionJson: JSON.stringify(cleanSub),
       answerDisplay: graded.answerDisplay,
       isCorrect: graded.isCorrect,
       points: graded.points,
@@ -517,18 +569,8 @@ export class QuizRoomEngine {
       return { ok: false, code: 'already_answered', message: 'Bạn đã gửi câu trả lời cho câu này rồi.' };
     }
 
-    player.score += graded.points;
-    if (graded.isCorrect === true) {
-      player.correctCount += 1;
-      player.streak += 1;
-    } else if (graded.isCorrect === false) {
-      player.streak = 0;
-    }
-    player.lastPoints = graded.points;
-    player.lastCorrect = graded.isCorrect;
-    player.lastQuestionIdx = meta.questionIndex;
-    this.store.upsertPlayer(player);
-
+    // Score/streak are intentionally deferred until finalizeCurrentQuestion() on REVEAL/NEXT/FINISH
+    // so students cannot use reconnect/pause snapshots as a pre-reveal answer oracle.
     const answeredCount = this.store.getAnswersForQuestion(meta.questionIndex).length;
     const totalPlayers = this.store.countActivePlayers();
     await this.touch(meta, now);
@@ -570,11 +612,17 @@ export class QuizRoomEngine {
       for (const a of answers) {
         try {
           const sub = JSON.parse(a.submissionJson) as AnswerSubmission;
-          if (sub.type === 'ABCD' && sub.choice >= 0 && sub.choice < counts.length) {
+          if (
+            q.type === 'ABCD' &&
+            sub.type === 'ABCD' &&
+            Number.isInteger(sub.choice) &&
+            sub.choice >= 0 &&
+            sub.choice < counts.length
+          ) {
             counts[sub.choice]! += 1;
-          } else if (sub.type === 'CHECK') {
+          } else if (q.type === 'CHECK' && sub.type === 'CHECK' && Array.isArray(sub.choices)) {
             for (const c of new Set(sub.choices)) {
-              if (c >= 0 && c < counts.length) counts[c]! += 1;
+              if (Number.isInteger(c) && c >= 0 && c < counts.length) counts[c]! += 1;
             }
           }
         } catch {
@@ -589,7 +637,12 @@ export class QuizRoomEngine {
       for (const a of answers) {
         try {
           const sub = JSON.parse(a.submissionJson) as AnswerSubmission;
-          if (sub.type === 'VOTING' && sub.choice >= 0 && sub.choice < counts.length) {
+          if (
+            sub.type === 'VOTING' &&
+            Number.isInteger(sub.choice) &&
+            sub.choice >= 0 &&
+            sub.choice < counts.length
+          ) {
             counts[sub.choice]! += 1;
           }
         } catch {
@@ -774,7 +827,8 @@ export class QuizRoomEngine {
 
   private async touch(meta: StoredRoomMeta, now: number): Promise<void> {
     meta.lastActivityAt = now;
-    meta.expiresAt = now + LIMITS.ROOM_IDLE_TTL_MS;
+    const hardCap = meta.createdAt + LIMITS.MAX_ROOM_LIFETIME_MS;
+    meta.expiresAt = Math.min(now + LIMITS.ROOM_IDLE_TTL_MS, hardCap);
     this.store.saveMeta(meta);
     await this.store.scheduleAlarm(meta.expiresAt);
   }
