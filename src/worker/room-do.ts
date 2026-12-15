@@ -477,7 +477,8 @@ export class QuizRoomDO extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    const secHeaders = buildSecurityHeaders(this.env.ROBOTS_NOINDEX !== 'false', false);
+    // WebSocket room endpoints are permanently non-indexable regardless of ROBOTS_NOINDEX
+    const secHeaders = buildSecurityHeaders(true, false);
     if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Yêu cầu nâng cấp WebSocket.', { status: 426, headers: secHeaders });
     }

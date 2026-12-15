@@ -56,9 +56,19 @@ for (const file of srcFiles) {
 }
 
 // 2. Check required MPL-2.0 files
-for (const reqFile of ['LICENSE', 'public/LICENSE.txt', 'CHANGES_THAYQUANSI.md']) {
+for (const reqFile of ['LICENSE', 'public/LICENSE.txt', 'CHANGES_THAYQUANSI.md', 'public/CHANGES_THAYQUANSI.md']) {
   if (!fs.existsSync(path.join(ROOT, reqFile))) {
     errors.push(`Missing required compliance file: ${reqFile}`);
+  }
+}
+if (
+  fs.existsSync(path.join(ROOT, 'CHANGES_THAYQUANSI.md')) &&
+  fs.existsSync(path.join(ROOT, 'public/CHANGES_THAYQUANSI.md'))
+) {
+  const rootChanges = fs.readFileSync(path.join(ROOT, 'CHANGES_THAYQUANSI.md'));
+  const pubChanges = fs.readFileSync(path.join(ROOT, 'public/CHANGES_THAYQUANSI.md'));
+  if (!rootChanges.equals(pubChanges)) {
+    errors.push('public/CHANGES_THAYQUANSI.md does not match root CHANGES_THAYQUANSI.md');
   }
 }
 
@@ -83,6 +93,32 @@ if (fs.existsSync(DIST_DIR)) {
   }
   if (!fs.existsSync(path.join(DIST_DIR, 'LICENSE.txt'))) {
     errors.push('dist/LICENSE.txt missing');
+  }
+  if (!fs.existsSync(path.join(DIST_DIR, 'CHANGES_THAYQUANSI.md'))) {
+    errors.push('dist/CHANGES_THAYQUANSI.md missing');
+  }
+  if (!fs.existsSync(path.join(DIST_DIR, 'sitemap.xml'))) {
+    errors.push('dist/sitemap.xml missing');
+  }
+  if (!fs.existsSync(path.join(DIST_DIR, 'og-quiz-0d.png'))) {
+    errors.push('dist/og-quiz-0d.png missing');
+  } else {
+    const pngBuf = fs.readFileSync(path.join(DIST_DIR, 'og-quiz-0d.png'));
+    const validPng =
+      pngBuf.length >= 24 &&
+      pngBuf[0] === 0x89 &&
+      pngBuf[1] === 0x50 &&
+      pngBuf[2] === 0x4e &&
+      pngBuf[3] === 0x47;
+    if (!validPng) {
+      errors.push('dist/og-quiz-0d.png is not a valid PNG file');
+    } else {
+      const width = pngBuf.readUInt32BE(16);
+      const height = pngBuf.readUInt32BE(20);
+      if (width !== 1200 || height !== 630) {
+        errors.push(`dist/og-quiz-0d.png dimensions must be 1200x630 (got ${width}x${height})`);
+      }
+    }
   }
   if (!fs.existsSync(path.join(DIST_DIR, '_headers'))) {
     errors.push('dist/_headers missing');

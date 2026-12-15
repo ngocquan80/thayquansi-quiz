@@ -317,6 +317,10 @@ export function App() {
               Giấy phép /LICENSE.txt
             </a>
             <span aria-hidden="true">·</span>
+            <a href="/CHANGES_THAYQUANSI.md" target="_blank" rel="noopener noreferrer">
+              Ghi nhận thay đổi
+            </a>
+            <span aria-hidden="true">·</span>
             <a href="https://thayquansi.id.vn" rel="noopener noreferrer">
               ← Về thayquansi.id.vn
             </a>
