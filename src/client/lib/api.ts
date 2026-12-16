@@ -32,10 +32,12 @@ export async function createLiveRoom(
   deck: QuizDeck,
   settings: RoomSettings,
   turnstileToken: string,
+  signal?: AbortSignal,
 ): Promise<{ pin: string; hostToken: string; expiresAt: number }> {
   const resp = await fetch('/api/rooms', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({
       turnstileToken,
       deck: {
@@ -45,22 +47,39 @@ export async function createLiveRoom(
       },
     }),
   });
-  const data = (await resp.json().catch(() => ({}))) as {
+  let validJson = false;
+  let data: {
     pin?: string;
     hostToken?: string;
     expiresAt?: number;
     code?: string;
     message?: string;
-  };
+  } = {};
+  try {
+    const parsed: unknown = await resp.json();
+    if (parsed && typeof parsed === 'object') {
+      validJson = true;
+      data = parsed as typeof data;
+    }
+  } catch {
+    validJson = false;
+  }
   if (!resp.ok || !data.pin || !data.hostToken) {
-    const isQuota = resp.status === 429 && data.code !== 'rate_limited';
+    const isWafChallenge = resp.status === 403 && Boolean(resp.headers.get('cf-mitigated'));
+    const isQuotaOrEdgeLimit = resp.status === 429 && data.code !== 'rate_limited';
     const err: ApiError = {
       status: resp.status,
-      code: data.code ?? (isQuota ? 'quota_exceeded' : 'create_failed'),
-      message: isQuota
-        ? 'Hôm nay đã chạm hạn mức phòng Live miễn phí (tự đặt lại lúc 07:00 sáng mai giờ VN). Thầy/cô có thể bấm chuyển ngay sang Chiếu lớp ngoại tuyến!'
-        : (data.message ?? 'Không thể mở phòng Live lúc này. Vui lòng thử lại hoặc dùng Chiếu lớp ngoại tuyến.'),
-      quotaExceeded: isQuota || resp.status === 503,
+      code:
+        data.code ??
+        (isWafChallenge ? 'waf_challenge' : isQuotaOrEdgeLimit ? 'quota_exceeded' : 'create_failed'),
+      message: isWafChallenge
+        ? 'Trình duyệt hoặc mạng hiện tại bị bộ lọc bảo vệ tạm chặn. Thầy/cô hãy tải lại trang bằng Chrome/Safari hoặc dùng Chiếu lớp ngoại tuyến.'
+        : isQuotaOrEdgeLimit
+          ? validJson && data.message
+            ? data.message
+            : 'Hệ thống đang tạm giới hạn lưu lượng hoặc đã chạm hạn mức phòng Live miễn phí trong ngày (đặt lại lúc 07:00 sáng mai giờ VN). Thầy/cô có thể đợi vài giây thử lại hoặc chuyển ngay sang Chiếu lớp ngoại tuyến!'
+          : (data.message ?? 'Không thể mở phòng Live lúc này. Vui lòng thử lại hoặc dùng Chiếu lớp ngoại tuyến.'),
+      quotaExceeded: isQuotaOrEdgeLimit || resp.status === 503,
     };
     throw err;
   }
@@ -172,10 +191,18 @@ export async function joinLiveRoom(
     message?: string;
   };
   if (!resp.ok || !data.playerId || !data.playerToken) {
+    const isWafChallenge = resp.status === 403 && Boolean(resp.headers.get('cf-mitigated'));
+    const isRateLimited = resp.status === 429;
     throw {
       status: resp.status,
-      code: data.code ?? 'join_failed',
-      message: data.message ?? 'Không thể vào phòng. Vui lòng kiểm tra lại mã PIN.',
+      code: data.code ?? (isWafChallenge ? 'waf_challenge' : isRateLimited ? 'rate_limited' : 'join_failed'),
+      message:
+        data.message ??
+        (isWafChallenge
+          ? 'Trình duyệt hoặc mạng hiện tại bị bộ lọc chống bot tạm chặn. Em hãy mở trực tiếp bằng Chrome/Safari hoặc báo thầy/cô.'
+          : isRateLimited
+            ? 'Mạng lớp đang có nhiều lượt vào phòng cùng lúc. Em đợi vài giây rồi bấm Tham gia lại nhé.'
+            : 'Không thể vào phòng. Vui lòng kiểm tra lại mã PIN.'),
     } satisfies ApiError;
   }
   return {

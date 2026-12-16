@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Nguyen Ngoc Quan (thayquansi.id.vn)
 // SPDX-License-Identifier: MPL-2.0
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_ROOM_SETTINGS,
   type AppPublicConfig,
@@ -33,6 +33,78 @@ export function LaunchLiveModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>('');
   const [showOfflineFallback, setShowOfflineFallback] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+  const backdropDownRef = useRef(false);
+
+  // Abort any in-flight room creation if the modal unmounts
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  // Focus trap, Escape dismissal, and focus restoration (WCAG 2.1.1 / 2.4.3)
+  useEffect(() => {
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialogEl = dialogRef.current;
+    const selector =
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
+
+    const getFocusables = (): HTMLElement[] => {
+      if (!dialogEl) return [];
+      return Array.from(dialogEl.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+        if (el === document.activeElement) return true;
+        if (el.offsetParent === null) return false;
+        const cs = window.getComputedStyle(el);
+        return cs.visibility !== 'hidden' && cs.display !== 'none';
+      });
+    };
+
+    const initial = getFocusables()[0];
+    if (initial) initial.focus();
+    else dialogEl?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        abortRef.current?.abort();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = getFocusables();
+      if (items.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !dialogEl?.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !dialogEl?.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (prevFocused?.isConnected) {
+        prevFocused.focus();
+      }
+    };
+  }, []);
 
   const deckValidation = useMemo(
     () =>
@@ -55,13 +127,18 @@ export function LaunchLiveModal({
       setError(deckValidation.message);
       return;
     }
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setBusy(true);
     setError('');
     setShowOfflineFallback(false);
     try {
-      const res = await createLiveRoom(deck, settings, turnstileToken);
+      const res = await createLiveRoom(deck, settings, turnstileToken, ctrl.signal);
+      if (ctrl.signal.aborted || !mountedRef.current) return;
       onCreated({ pin: res.pin, hostToken: res.hostToken, title: deck.title });
     } catch (e) {
+      if (ctrl.signal.aborted || !mountedRef.current) return;
       const apiErr = e as Partial<ApiError>;
       setError(apiErr.message ?? 'Không thể kết nối máy chủ. Thầy/cô có thể chuyển sang Chiếu lớp ngoại tuyến.');
       setShowOfflineFallback(true);
@@ -71,16 +148,39 @@ export function LaunchLiveModal({
         setTurnstileResetCount((n) => n + 1);
       }
     } finally {
-      setBusy(false);
+      if (abortRef.current === ctrl) abortRef.current = null;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
+  const handleClose = () => {
+    abortRef.current?.abort();
+    onClose();
+  };
+
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="launch-title">
-      <div className="card modal-box stack-md">
+    <div
+      className="modal-backdrop"
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const shouldClose = backdropDownRef.current && e.target === e.currentTarget;
+        backdropDownRef.current = false;
+        if (shouldClose) handleClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="launch-title"
+        tabIndex={-1}
+        className="card modal-box stack-md"
+      >
         <div className="section-head">
           <h2 id="launch-title">Mở phòng chơi Live (PIN / QR)</h2>
-          <button type="button" className="btn-icon-del" aria-label="Đóng hộp thoại" onClick={onClose}>
+          <button type="button" className="btn-icon-del" aria-label="Đóng hộp thoại" onClick={handleClose}>
             ×
           </button>
         </div>
@@ -156,7 +256,10 @@ export function LaunchLiveModal({
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => onFallbackOffline(deck)}
+                onClick={() => {
+                  abortRef.current?.abort();
+                  onFallbackOffline(deck);
+                }}
               >
                 Chuyển ngay sang Chiếu lớp ngoại tuyến →
               </button>
@@ -165,13 +268,16 @@ export function LaunchLiveModal({
         )}
 
         <div className="btn-row modal-foot">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost" onClick={handleClose}>
             Hủy
           </button>
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => onFallbackOffline(deck)}
+            onClick={() => {
+              abortRef.current?.abort();
+              onFallbackOffline(deck);
+            }}
           >
             Chiếu offline (0 mạng)
           </button>

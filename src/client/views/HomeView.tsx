@@ -82,7 +82,8 @@ export function HomeView({
               type="file"
               accept=".cqa,.xlsx,.json"
               className="sr-only"
-              aria-label="Chọn tệp .cqa, .xlsx hoặc .json từ máy"
+              tabIndex={-1}
+              aria-hidden="true"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) {

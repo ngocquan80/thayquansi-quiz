@@ -431,6 +431,9 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Bỏ qua tới nội dung chính
+      </a>
       <div className="trust-bar">
         <div className="container trust-bar-inner">
           <span>Miễn phí 0đ · Không tài khoản · Tự xóa khi đóng phòng (hoặc sau 2 giờ không hoạt động, tối đa 4 giờ)</span>
@@ -480,7 +483,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="site-main">
+      <main id="main-content" tabIndex={-1} className="site-main">
         {route.screen === 'home' ? (
           <HomeView
             localDecks={localDecks}

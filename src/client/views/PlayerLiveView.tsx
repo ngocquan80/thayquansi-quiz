@@ -361,13 +361,15 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
   if (endedMsg) {
     return (
       <div className="player-shell">
-        <div className="card player-card stack-md center-text">
-          <h1>Phiên chơi đã kết thúc</h1>
-          <p className="lead">{endedMsg}</p>
-          <button type="button" className="btn btn-primary btn-lg btn-block" onClick={onExit}>
-            Về trang chủ
-          </button>
-        </div>
+        <main id="main-content" tabIndex={-1} className="player-main">
+          <div className="card player-card stack-md center-text">
+            <h1>Phiên chơi đã kết thúc</h1>
+            <p className="lead">{endedMsg}</p>
+            <button type="button" className="btn btn-primary btn-lg btn-block" onClick={onExit}>
+              Về trang chủ
+            </button>
+          </div>
+        </main>
       </div>
     );
   }
@@ -375,7 +377,8 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
   if (!session) {
     return (
       <div className="player-shell">
-        <form className="card player-card stack-md" onSubmit={handleJoin} noValidate>
+        <main id="main-content" tabIndex={-1} className="player-main">
+          <form className="card player-card stack-md" onSubmit={handleJoin} noValidate>
           <button type="button" className="btn btn-ghost btn-sm self-start" onClick={onExit}>
             ← Trang chủ
           </button>
@@ -456,6 +459,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
             {joining ? 'Đang vào phòng...' : 'Tham gia ngay →'}
           </button>
         </form>
+        </main>
       </div>
     );
   }
@@ -467,10 +471,14 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
 
   return (
     <div className="player-shell">
+      <a href="#main-content" className="skip-link">
+        Bỏ qua tới nội dung chính
+      </a>
       <header className="player-topbar">
         <span className="player-name-pill">{state?.playerName ?? session.playerName}</span>
         <span className="player-score-pill">{state?.score ?? 0} đ</span>
       </header>
+      <main id="main-content" tabIndex={-1} className="player-main">
 
       {connStatus === 'reconnecting' && (
         <div className="alert alert-err" role="status">
@@ -664,7 +672,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                       <div className="btn-row">
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
+                          className="btn btn-secondary btn-sm btn-icon"
                           aria-label={`Đưa mục ${pos + 1} lên`}
                           disabled={controlsLocked || pos === 0}
                           onClick={() => {
@@ -679,7 +687,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                         </button>
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
+                          className="btn btn-secondary btn-sm btn-icon"
                           aria-label={`Đưa mục ${pos + 1} xuống`}
                           disabled={controlsLocked || pos === orderDraft.length - 1}
                           onClick={() => {
@@ -795,6 +803,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
           </button>
         </div>
       )}
+      </main>
     </div>
   );
 }

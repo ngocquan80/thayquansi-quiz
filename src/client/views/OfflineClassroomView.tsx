@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // 100% browser-side offline mode: Classroom Team Projector + Individual Self-Practice.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getTileTheme } from '../../shared/palette';
 import { normalizeTextAnswer } from '../../shared/scoring';
 import type {
@@ -188,6 +188,81 @@ export function OfflineClassroomView({
     }
   };
 
+  const shortcutStateRef = useRef({
+    mode,
+    finished,
+    revealed,
+    qIdx,
+    total: deck.questions.length,
+    loadQuestion,
+  });
+  shortcutStateRef.current = {
+    mode,
+    finished,
+    revealed,
+    qIdx,
+    total: deck.questions.length,
+    loadQuestion,
+  };
+
+  // Classroom presenter / keyboard shortcuts in projector mode (Space, ArrowRight/PageDown, ArrowLeft/PageUp)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const s = shortcutStateRef.current;
+      if (
+        s.mode !== 'projector' ||
+        s.finished ||
+        s.total === 0 ||
+        e.repeat ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === ' ' && target?.closest('button, a[href], summary, [role="button"]')) return;
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        if (!s.revealed) {
+          setRunning(false);
+          setRevealed(true);
+          soundFx.reveal();
+        } else if (s.qIdx + 1 < s.total) {
+          s.loadQuestion(s.qIdx + 1, 'projector');
+        } else {
+          setFinished(true);
+          soundFx.podium();
+        }
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        if (s.qIdx > 0) {
+          e.preventDefault();
+          s.loadQuestion(s.qIdx - 1, 'projector');
+        }
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        if (!s.revealed) {
+          setRunning((r) => !r);
+        } else if (s.qIdx + 1 < s.total) {
+          s.loadQuestion(s.qIdx + 1, 'projector');
+        } else {
+          setFinished(true);
+          soundFx.podium();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   useEffect(() => {
     if (!running || revealed || mode !== 'projector') return;
     const id = window.setInterval(() => {
@@ -317,6 +392,9 @@ export function OfflineClassroomView({
 
   return (
     <div className="arena-shell">
+      <a href="#main-content" className="skip-link">
+        Bỏ qua tới nội dung chính
+      </a>
       <header className="arena-topbar">
         <div className="btn-row">
           <button type="button" className="btn btn-ghost btn-sm" onClick={onExit}>
@@ -357,7 +435,7 @@ export function OfflineClassroomView({
         </div>
       </header>
 
-      <main className="arena-main">
+      <main id="main-content" tabIndex={-1} className="arena-main">
         {finished || !currentQ ? (
           <div className="card arena-card stack-md center-text">
             <h1>Hoàn thành bộ đề!</h1>
@@ -467,16 +545,8 @@ export function OfflineClassroomView({
                     revealed && currentQ.type === 'ABCD' && !isRight ? 'tile-dim' : '',
                     practiceChoice === idx ? 'tile-selected' : '',
                   ].join(' ');
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      className={cls}
-                      style={{ backgroundColor: th.bg, color: th.fg }}
-                      onClick={() => {
-                        if (mode === 'practice') handlePracticeAbcd(idx);
-                      }}
-                    >
+                  const content = (
+                    <>
                       <span className="tile-sym" aria-hidden="true">
                         {th.symbol}
                       </span>
@@ -484,6 +554,28 @@ export function OfflineClassroomView({
                         <MathText text={ans.answer} />
                       </span>
                       {revealed && isRight && <span className="tile-check">✓ Đúng</span>}
+                    </>
+                  );
+                  if (mode === 'projector') {
+                    return (
+                      <div
+                        key={idx}
+                        className={`${cls} answer-tile-static`}
+                        style={{ backgroundColor: th.bg, color: th.fg }}
+                      >
+                        {content}
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={cls}
+                      style={{ backgroundColor: th.bg, color: th.fg }}
+                      onClick={() => handlePracticeAbcd(idx)}
+                    >
+                      {content}
                     </button>
                   );
                 })}
@@ -503,19 +595,8 @@ export function OfflineClassroomView({
                       revealed && isRight ? 'tile-correct' : '',
                       revealed && !isRight ? 'tile-dim' : '',
                     ].join(' ');
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        className={cls}
-                        style={{ backgroundColor: th.bg, color: th.fg }}
-                        onClick={() => {
-                          if (mode !== 'practice' || revealed) return;
-                          setPracticeChecks((prev) =>
-                            prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx],
-                          );
-                        }}
-                      >
+                    const content = (
+                      <>
                         <span className="tile-sym" aria-hidden="true">
                           {mode === 'practice' ? (checked ? '☑' : '☐') : th.symbol}
                         </span>
@@ -523,6 +604,34 @@ export function OfflineClassroomView({
                           <MathText text={ans.answer} />
                         </span>
                         {revealed && isRight && <span className="tile-check">✓ Đúng</span>}
+                      </>
+                    );
+                    if (mode === 'projector') {
+                      return (
+                        <div
+                          key={idx}
+                          className={`${cls} answer-tile-static`}
+                          style={{ backgroundColor: th.bg, color: th.fg }}
+                        >
+                          {content}
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        className={cls}
+                        aria-pressed={checked}
+                        style={{ backgroundColor: th.bg, color: th.fg }}
+                        onClick={() => {
+                          if (revealed) return;
+                          setPracticeChecks((prev) =>
+                            prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx],
+                          );
+                        }}
+                      >
+                        {content}
                       </button>
                     );
                   })}
@@ -539,7 +648,11 @@ export function OfflineClassroomView({
               <div className="card stack-sm">
                 {mode === 'practice' ? (
                   <>
+                    <label htmlFor="offline-text-answer" className="sr-only">
+                      Câu trả lời của bạn
+                    </label>
                     <input
+                      id="offline-text-answer"
                       type="text"
                       className="input input-lg"
                       placeholder="Nhập câu trả lời của bạn..."
@@ -588,8 +701,8 @@ export function OfflineClassroomView({
                           <div className="btn-row">
                             <button
                               type="button"
-                              className="btn btn-ghost btn-sm"
-                              aria-label="Đưa lên"
+                              className="btn btn-ghost btn-sm btn-icon"
+                              aria-label={`Đưa mục ${pos + 1} lên`}
                               disabled={pos === 0}
                               onClick={() => {
                                 const c = [...practiceOrder];
@@ -603,8 +716,8 @@ export function OfflineClassroomView({
                             </button>
                             <button
                               type="button"
-                              className="btn btn-ghost btn-sm"
-                              aria-label="Đưa xuống"
+                              className="btn btn-ghost btn-sm btn-icon"
+                              aria-label={`Đưa mục ${pos + 1} xuống`}
                               disabled={pos === practiceOrder.length - 1}
                               onClick={() => {
                                 const c = [...practiceOrder];
@@ -694,6 +807,12 @@ export function OfflineClassroomView({
                 </button>
               </div>
             </div>
+
+            {mode === 'projector' && (
+              <p className="hint-small center-text">
+                Phím tắt trình chiếu: <code>Space</code> (bấm giờ / câu tiếp) · <code>→</code> (hiện đáp án / câu tiếp) · <code>←</code> (câu trước)
+              </p>
+            )}
 
             {/* Classroom Team Scoreboard Bar */}
             {mode === 'projector' && (

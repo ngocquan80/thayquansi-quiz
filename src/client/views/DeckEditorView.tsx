@@ -43,19 +43,20 @@ interface DeckEditorViewProps {
 }
 
 const BASE_TIME_OPTIONS = ['10', '15', '20', '25', '30', '45', '60', '90', '120'];
+const EDITOR_TABS: readonly EditorTab[] = ['visual', 'paste', 'excel', 'export'];
 
-const MATH_SNIPPETS: Array<{ label: string; insert: string; title: string }> = [
-  { label: '$x$', insert: '$x$', title: 'Chèn công thức inline' },
-  { label: 'a/b', insert: '$\\dfrac{a}{b}$', title: 'Phân số' },
-  { label: '√x', insert: '$\\sqrt{x}$', title: 'Căn bậc hai' },
-  { label: 'x²', insert: '$x^2$', title: 'Lũy thừa / chỉ số trên' },
-  { label: 'x₁', insert: '$x_1$', title: 'Chỉ số dưới' },
-  { label: 'v⃗', insert: '$\\vec{F}$', title: 'Vectơ' },
-  { label: 'Δ', insert: '$\\Delta$', title: 'Delta' },
-  { label: 'ω', insert: '$\\omega$', title: 'Omega' },
-  { label: 'π', insert: '$\\pi$', title: 'Pi' },
-  { label: '°', insert: '°', title: 'Độ' },
-  { label: '→', insert: '→', title: 'Mũi tên' },
+const MATH_SNIPPETS: Array<{ id: string; label: string; insert: string; title: string; isVector?: boolean }> = [
+  { id: 'inline', label: '$x$', insert: '$x$', title: 'Chèn công thức inline' },
+  { id: 'frac', label: 'a/b', insert: '$\\dfrac{a}{b}$', title: 'Phân số' },
+  { id: 'sqrt', label: '√x', insert: '$\\sqrt{x}$', title: 'Căn bậc hai' },
+  { id: 'sup', label: 'x²', insert: '$x^2$', title: 'Lũy thừa / chỉ số trên' },
+  { id: 'sub', label: 'x₁', insert: '$x_1$', title: 'Chỉ số dưới' },
+  { id: 'vec', label: 'vec', insert: '$\\vec{F}$', title: 'Chèn ký hiệu vectơ', isVector: true },
+  { id: 'delta', label: 'Δ', insert: '$\\Delta$', title: 'Delta' },
+  { id: 'omega', label: 'ω', insert: '$\\omega$', title: 'Omega' },
+  { id: 'pi', label: 'π', insert: '$\\pi$', title: 'Pi' },
+  { id: 'deg', label: '°', insert: '°', title: 'Độ' },
+  { id: 'arrow', label: '→', insert: '→', title: 'Mũi tên' },
 ];
 
 function makeNewQuestion(type: QuizQuestionType = 'ABCD'): QuizQuestion {
@@ -235,6 +236,7 @@ export function DeckEditorView({
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const xlsxInputRef = useRef<HTMLInputElement | null>(null);
   const stemInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const savedSnapshotRef = useRef<string>(initialDirty ? '' : JSON.stringify(initialDeck));
   const deckRef = useRef<QuizDeck>(deck);
   deckRef.current = deck;
@@ -555,38 +557,73 @@ export function DeckEditorView({
       )}
 
       {/* Editor Mode Tabs */}
-      <div className="tab-bar" role="tablist" aria-label="Cách soạn và nạp câu hỏi">
+      <div
+        className="tab-bar"
+        role="tablist"
+        aria-label="Cách soạn và nạp câu hỏi"
+        onKeyDown={(e) => {
+          if (e.altKey || e.ctrlKey || e.metaKey) return;
+          const curIdx = EDITOR_TABS.indexOf(tab);
+          if (curIdx < 0) return;
+          let nextIdx: number | null = null;
+          if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % EDITOR_TABS.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + EDITOR_TABS.length) % EDITOR_TABS.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = EDITOR_TABS.length - 1;
+          if (nextIdx !== null) {
+            e.preventDefault();
+            setTab(EDITOR_TABS[nextIdx]!);
+            tabRefs.current[nextIdx]?.focus();
+          }
+        }}
+      >
         <button
+          ref={(el) => { tabRefs.current[0] = el; }}
+          id="tab-visual"
           type="button"
           role="tab"
           aria-selected={tab === 'visual'}
+          aria-controls="panel-visual"
+          tabIndex={tab === 'visual' ? 0 : -1}
           className={`tab-btn ${tab === 'visual' ? 'active' : ''}`}
           onClick={() => setTab('visual')}
         >
           Soạn trực quan ({deck.questions.length} câu)
         </button>
         <button
+          ref={(el) => { tabRefs.current[1] = el; }}
+          id="tab-paste"
           type="button"
           role="tab"
           aria-selected={tab === 'paste'}
+          aria-controls="panel-paste"
+          tabIndex={tab === 'paste' ? 0 : -1}
           className={`tab-btn ${tab === 'paste' ? 'active' : ''}`}
           onClick={() => setTab('paste')}
         >
           Dán văn bản nhanh
         </button>
         <button
+          ref={(el) => { tabRefs.current[2] = el; }}
+          id="tab-excel"
           type="button"
           role="tab"
           aria-selected={tab === 'excel'}
+          aria-controls="panel-excel"
+          tabIndex={tab === 'excel' ? 0 : -1}
           className={`tab-btn ${tab === 'excel' ? 'active' : ''}`}
           onClick={() => setTab('excel')}
         >
           Nhập Excel (.xlsx)
         </button>
         <button
+          ref={(el) => { tabRefs.current[3] = el; }}
+          id="tab-export"
           type="button"
           role="tab"
           aria-selected={tab === 'export'}
+          aria-controls="panel-export"
+          tabIndex={tab === 'export' ? 0 : -1}
           className={`tab-btn ${tab === 'export' ? 'active' : ''}`}
           onClick={() => setTab('export')}
         >
@@ -596,7 +633,7 @@ export function DeckEditorView({
 
       {/* TAB 1: Visual Question Editor */}
       {tab === 'visual' && activeQ && (
-        <div className="editor-layout">
+        <div id="panel-visual" role="tabpanel" aria-labelledby="tab-visual" className="editor-layout">
           <aside className="card q-sidebar" aria-label="Danh sách câu hỏi">
             <div className="q-list">
               {deck.questions.map((q, idx) => (
@@ -684,7 +721,7 @@ export function DeckEditorView({
               <div className="btn-row">
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-ghost btn-sm btn-icon"
                   aria-label="Di chuyển câu lên"
                   disabled={activeIdx === 0}
                   onClick={() => moveQuestion(activeIdx, -1)}
@@ -693,7 +730,7 @@ export function DeckEditorView({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-ghost btn-sm btn-icon"
                   aria-label="Di chuyển câu xuống"
                   disabled={activeIdx === deck.questions.length - 1}
                   onClick={() => moveQuestion(activeIdx, 1)}
@@ -718,13 +755,45 @@ export function DeckEditorView({
               <div className="math-bar" role="toolbar" aria-label="Chèn nhanh ký hiệu Toán/Lí/Hóa">
                 {MATH_SNIPPETS.map((sn) => (
                   <button
-                    key={sn.label}
+                    key={sn.id}
                     type="button"
                     className="math-chip"
                     title={sn.title}
+                    aria-label={sn.title}
                     onClick={() => handleInsertMath(sn.insert)}
                   >
-                    {sn.label}
+                    {sn.isVector ? (
+                      <svg
+                        className="math-vec-icon"
+                        width="18"
+                        height="18"
+                        viewBox="0 0 18 18"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M3 4.5 H14.5 M11.8 2.2 L14.8 4.5 L11.8 6.8"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <text
+                          x="9"
+                          y="15.5"
+                          textAnchor="middle"
+                          fontStyle="italic"
+                          fontFamily="Georgia, 'Times New Roman', serif"
+                          fontSize="13"
+                          fontWeight="700"
+                          fill="currentColor"
+                        >
+                          v
+                        </text>
+                      </svg>
+                    ) : (
+                      sn.label
+                    )}
                   </button>
                 ))}
               </div>
@@ -774,6 +843,8 @@ export function DeckEditorView({
                 type="file"
                 accept="image/jpeg,image/png,image/webp,image/gif"
                 className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
                   if (f) {
@@ -796,7 +867,7 @@ export function DeckEditorView({
                   {(activeQ.answers as ABCDAnswer[]).map((ans, aIdx) => {
                     const theme = getTileTheme(aIdx);
                     return (
-                      <div key={aIdx} className={`ans-edit-card ${ans.right ? 'is-right' : ''}`}>
+                      <div key={aIdx} className={`ans-edit-card ${ans.right === true ? 'is-right' : ''}`}>
                         <span className="ans-badge" style={{ background: theme.bg, color: theme.fg }}>
                           {theme.symbol} {theme.letter}
                         </span>
@@ -817,12 +888,12 @@ export function DeckEditorView({
                           <input
                             type={activeQ.type === 'ABCD' ? 'radio' : 'checkbox'}
                             name={`right_${activeQ.id}`}
-                            checked={ans.right}
+                            checked={ans.right === true}
                             onClick={() => {
                               if (activeQ.type !== 'ABCD') return;
                               const list = activeQ.answers as ABCDAnswer[];
                               const multiRight = list.filter((it) => it.right === true).length > 1;
-                              if (multiRight && ans.right) {
+                              if (multiRight && ans.right === true) {
                                 updateQuestion(activeIdx, {
                                   answers: list.map((it, i) => ({ ...it, right: i === aIdx })),
                                 });
@@ -887,6 +958,7 @@ export function DeckEditorView({
                       <input
                         type="text"
                         className="input"
+                        aria-label={`Phương án bình chọn ${theme.letter}`}
                         placeholder={`Phương án ${theme.letter}...`}
                         value={ans.answer}
                         onChange={(e) => {
@@ -938,6 +1010,7 @@ export function DeckEditorView({
                     <input
                       type="text"
                       className="input"
+                      aria-label={`Đáp án chấp nhận ${aIdx + 1}`}
                       placeholder="Nhập đáp án đúng..."
                       value={ans.answer}
                       onChange={(e) => {
@@ -949,7 +1022,7 @@ export function DeckEditorView({
                     <label className="right-toggle">
                       <input
                         type="checkbox"
-                        checked={ans.case_sensitive}
+                        checked={ans.case_sensitive === true}
                         onChange={(e) => {
                           const copy = [...(activeQ.answers as TextAnswer[])];
                           copy[aIdx] = { ...ans, case_sensitive: e.target.checked };
@@ -999,6 +1072,7 @@ export function DeckEditorView({
                     <input
                       type="text"
                       className="input"
+                      aria-label={`Mục sắp xếp thứ ${aIdx + 1}`}
                       placeholder={`Bước / Mục số ${aIdx + 1}...`}
                       value={ans.answer}
                       onChange={(e) => {
@@ -1065,7 +1139,7 @@ export function DeckEditorView({
 
       {/* TAB 2: Quick Paste from Word / AI */}
       {tab === 'paste' && (
-        <section className="card stack-md">
+        <section id="panel-paste" role="tabpanel" aria-labelledby="tab-paste" className="card stack-md">
           <div className="section-head">
             <div>
               <h2>Dán văn bản trắc nghiệm nhanh</h2>
@@ -1121,7 +1195,7 @@ export function DeckEditorView({
 
       {/* TAB 3: Excel (.xlsx) Import */}
       {tab === 'excel' && (
-        <section className="card stack-md">
+        <section id="panel-excel" role="tabpanel" aria-labelledby="tab-excel" className="card stack-md">
           <h2>Nhập câu hỏi từ Excel (.xlsx)</h2>
           <p className="muted">
             Xử lý 100% trên trình duyệt máy thầy/cô. Bấm tải file mẫu bên dưới, điền câu hỏi rồi chọn nạp lại.
@@ -1146,6 +1220,8 @@ export function DeckEditorView({
               type="file"
               accept=".xlsx"
               className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) {
@@ -1170,7 +1246,7 @@ export function DeckEditorView({
 
       {/* TAB 4: Export (.cqa / standalone HTML / JSON) */}
       {tab === 'export' && (
-        <section className="card stack-md">
+        <section id="panel-export" role="tabpanel" aria-labelledby="tab-export" className="card stack-md">
           <h2>Lưu trữ &amp; chia sẻ tệp đề (không cần cloud)</h2>
           <div className="export-grid">
             <div className="export-card">

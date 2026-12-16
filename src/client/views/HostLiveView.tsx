@@ -42,6 +42,8 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
   const pendingExportFmt = useRef<'xlsx' | 'csv' | null>(null);
   const autoRevealedRef = useRef<number>(-1);
   const closedByUserRef = useRef(false);
+  const stateRef = useRef<RoomSnapshotForHost | null>(null);
+  stateRef.current = state;
 
   const sendCmd = (cmd: HostCommand) => {
     const ws = wsRef.current;
@@ -116,6 +118,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
         if (pingTimer) window.clearInterval(pingTimer);
         if (!alive || closedByUserRef.current) return;
         if (ev.code === 4401) {
+          closedByUserRef.current = true;
           clearHostSession(pin);
           setClosedReason('Phiên điều khiển giáo viên không hợp lệ hoặc phòng đã tự xóa.');
           setConnStatus('closed');
@@ -192,6 +195,40 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
     const id = window.setInterval(update, 250);
     return () => window.clearInterval(id);
   }, [state?.phase, state?.questionIndex, state?.questionEndsAt, state?.pausedRemainingMs, clockOffsetMs]);
+
+  // Presenter clicker / keyboard shortcuts (Space, ArrowRight/PageDown)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const s = stateRef.current;
+      if (!s || closedByUserRef.current || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === ' ' && target?.closest('button, a[href], summary, [role="button"]')) return;
+
+      const isNext = e.key === 'ArrowRight' || e.key === 'PageDown';
+      const isSpace = e.key === ' ';
+      if (!isNext && !isSpace) return;
+
+      if (s.phase === 'LOBBY' && isNext && s.players.length > 0) {
+        e.preventDefault();
+        sendCmd({ type: 'start_game' });
+      } else if (s.phase === 'QUESTION') {
+        e.preventDefault();
+        if (isSpace) sendCmd({ type: 'toggle_pause' });
+        else sendCmd({ type: 'reveal_answer' });
+      } else if (s.phase === 'REVEAL' || s.phase === 'LEADERBOARD') {
+        e.preventDefault();
+        sendCmd({ type: 'next_question' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleDownloadExport = async (payload: RoomExportPayload, fmt: 'xlsx' | 'csv') => {
     if (fmt === 'csv') {
@@ -274,7 +311,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
   if (closedReason) {
     return (
       <div className="arena-shell">
-        <main className="arena-main">
+        <main id="main-content" tabIndex={-1} className="arena-main">
           <div className="card arena-card stack-md center-text">
             <h1>Phòng {pin} đã đóng &amp; tự xóa</h1>
             <p className="lead">{closedReason}</p>
@@ -289,6 +326,9 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
 
   return (
     <div className="arena-shell">
+      <a href="#main-content" className="skip-link">
+        Bỏ qua tới nội dung chính
+      </a>
       <header className="arena-topbar">
         <div className="btn-row">
           <span className="pin-chip">PIN: {pin.slice(0, 3)} {pin.slice(3)}</span>
@@ -330,7 +370,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
         </div>
       </header>
 
-      <main className="arena-main">
+      <main id="main-content" tabIndex={-1} className="arena-main">
         {closeErr && (
           <div className="alert alert-err arena-alert stack-xs" role="alert">
             <span>{closeErr}</span>
@@ -417,7 +457,11 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
                         className="chip-kick"
                         aria-label={`Đuổi ${p.name} khỏi phòng`}
                         title={`Mời ${p.name} ra khỏi phòng`}
-                        onClick={() => sendCmd({ type: 'kick_player', playerId: p.id })}
+                        onClick={() => {
+                          if (window.confirm(`Mời "${p.name}" rời khỏi phòng?`)) {
+                            sendCmd({ type: 'kick_player', playerId: p.id });
+                          }
+                        }}
                       >
                         ×
                       </button>
