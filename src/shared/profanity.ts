@@ -3,27 +3,20 @@
 
 import { LIMITS } from './types';
 
-// Exact whole-token blocklist (Vietnamese + English) designed to avoid false positives
-// on ordinary Vietnamese student names (e.g. Phúc, Bích, Dung, Tùng, Hùng, Đạt).
+// Exact whole-token blocklist (diacritic-folded) containing only unambiguous profanity.
+// 2-letter acronyms that collide with Vietnamese class/subject codes (vl, cl, cc, dm)
+// and ambiguous Vietnamese words (du, cut, lon, buoi, cac, deo) are intentionally excluded
+// here and handled via BLOCKED_ACCENTED_TOKENS / BLOCKED_PHRASES below so real student names
+// and class labels (e.g. Nguyễn Du, Phạm Văn Dữ, Cụt, 10A1 - VL, 10 CL, Nhóm DM) are allowed.
 const BLOCKED_EXACT_TOKENS = new Set<string>([
-  'dm',
   'dcm',
   'dkm',
   'dmm',
-  'vl',
   'vcl',
   'vkl',
   'clmm',
   'cmm',
-  'cc',
-  'cl',
   'dit',
-  'du',
-  'deo',
-  'lon',
-  'buoi',
-  'cac',
-  'cut',
   'fuck',
   'shit',
   'bitch',
@@ -34,17 +27,47 @@ const BLOCKED_EXACT_TOKENS = new Set<string>([
   'faggot',
 ]);
 
+// Ambiguous Vietnamese words are blocked only when written with explicit profane diacritics.
+const BLOCKED_ACCENTED_TOKENS = new Set<string>([
+  'đm',
+  'đụ',
+  'đéo',
+  'lồn',
+  'buồi',
+  'cặc',
+  'cứt',
+]);
+
+// Ambiguous Vietnamese phrases checked WITH diacritics (so "Con đi học" is never blocked).
+const BLOCKED_ACCENTED_PHRASES: readonly string[] = ['con đĩ'];
+
 const BLOCKED_PHRASES: readonly string[] = [
   'dit me',
+  'dit cu',
+  'dit con',
   'du ma',
   'du me',
+  'dm teacher',
+  'dm thay',
+  'dm co',
+  'dm may',
+  'dm tao',
+  'dm bon',
+  'dm tui',
+  'dm chung',
+  'dm lop',
+  'dm truong',
+  'dm hoc',
   'con cac',
   'cai lon',
+  'an cut',
   'mat day',
   'oc cho',
   'do ngu',
   'thang ngu',
   'con cho',
+  'do cho',
+  'thang cho',
 ];
 
 function stripDiacritics(input: string): string {
@@ -76,7 +99,14 @@ export function validateDisplayName(raw: string): { ok: true; name: string } | {
 
   // Only inspect explicit profanity tokens (preserve legitimate Vietnamese words like "Lớn", "Dù", "Cắt" by checking diacritics on ambiguous words)
   const lower = name.toLocaleLowerCase('vi-VN');
+  const accentedNorm = lower.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
   const folded = stripDiacritics(name).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  for (const phrase of BLOCKED_ACCENTED_PHRASES) {
+    if (` ${accentedNorm} `.includes(` ${phrase} `)) {
+      return { ok: false, message: 'Tên hiển thị chưa phù hợp môi trường lớp học. Vui lòng đổi tên khác.' };
+    }
+  }
 
   for (const phrase of BLOCKED_PHRASES) {
     if (` ${folded} `.includes(` ${phrase} `)) {
@@ -85,10 +115,11 @@ export function validateDisplayName(raw: string): { ok: true; name: string } | {
   }
 
   const rawTokens = lower.replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
-  const SAFE_VI_ACCENTED = new Set(['lớn', 'lợn', 'dù', 'dự', 'dụ', 'dũ', 'dư', 'đủ', 'đũ', 'bưởi', 'buổi', 'các', 'cắt', 'cút', 'đeo', 'đèo', 'dẻo', 'dẽo']);
 
   for (const rawTok of rawTokens) {
-    if (SAFE_VI_ACCENTED.has(rawTok)) continue;
+    if (BLOCKED_ACCENTED_TOKENS.has(rawTok)) {
+      return { ok: false, message: 'Tên hiển thị chưa phù hợp môi trường lớp học. Vui lòng đổi tên khác.' };
+    }
     const fTok = stripDiacritics(rawTok);
     if (BLOCKED_EXACT_TOKENS.has(fTok)) {
       return { ok: false, message: 'Tên hiển thị chưa phù hợp môi trường lớp học. Vui lòng đổi tên khác.' };

@@ -539,7 +539,9 @@ export class QuizRoomEngine {
       meta.questionEndsAt = now + meta.pausedRemainingMs;
       meta.pausedRemainingMs = null;
     } else if (meta.questionEndsAt !== null) {
-      meta.pausedRemainingMs = Math.max(1000, meta.questionEndsAt - now);
+      const remaining = meta.questionEndsAt - now;
+      if (remaining <= 0) return false;
+      meta.pausedRemainingMs = Math.max(1000, remaining);
       meta.questionEndsAt = null;
     }
     await this.touch(meta, now);
@@ -756,9 +758,12 @@ export class QuizRoomEngine {
     if (meta.questionIndex < 0) return null;
     const q = this.store.getQuestion(meta.questionIndex);
     if (!q) return null;
-    const answers = this.store.getAnswersForQuestion(meta.questionIndex);
-    const totalPlayers = this.store.countActivePlayers();
-    return this.buildRevealedFromData(meta, q, answers, totalPlayers);
+    const activePlayers = this.store.listActivePlayers();
+    const activeIds = new Set(activePlayers.map((p) => p.id));
+    const answers = this.store
+      .getAnswersForQuestion(meta.questionIndex)
+      .filter((a) => activeIds.has(a.playerId));
+    return this.buildRevealedFromData(meta, q, answers, activePlayers.length);
   }
 
   /**
@@ -793,7 +798,9 @@ export class QuizRoomEngine {
     const needsAnswersList =
       meta.questionIndex >= 0 && (meta.phase === 'QUESTION' || isRevealed);
     const answersForQuestion = needsAnswersList
-      ? this.store.getAnswersForQuestion(meta.questionIndex)
+      ? this.store
+          .getAnswersForQuestion(meta.questionIndex)
+          .filter((a) => playerById.has(a.playerId))
       : [];
     const answerByPlayer = new Map<string, StoredAnswer>();
     for (const a of answersForQuestion) {
@@ -921,7 +928,13 @@ export class QuizRoomEngine {
       lastCorrect: p.lastQuestionIdx === meta.questionIndex ? p.lastCorrect : null,
     }));
 
-    const answers = isRevealed && meta.questionIndex >= 0 ? this.store.getAnswersForQuestion(meta.questionIndex) : null;
+    const activeIds = new Set(sortedPlayers.map((p) => p.id));
+    const answers =
+      isRevealed && meta.questionIndex >= 0
+        ? this.store
+            .getAnswersForQuestion(meta.questionIndex)
+            .filter((a) => activeIds.has(a.playerId))
+        : null;
     const answeredCount =
       meta.questionIndex < 0
         ? 0

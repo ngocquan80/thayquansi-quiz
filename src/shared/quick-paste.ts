@@ -50,6 +50,158 @@ function clampTime(sec: number): string {
 }
 
 /**
+ * Parses leading choice-key tokens (e.g. "B", "AC", "A, C", "A-C", "A & C", "A và C")
+ * while stopping at trailing comments, formulas, or parentheticals such as
+ * "B (vì a = F/m)" or "A (2 điểm)".
+ */
+export function parseChoiceAnswerKey(
+  raw: string,
+  opts: { maxLetter: 'D' | 'F'; allowDigits?: boolean } = { maxLetter: 'F' },
+): Set<string> {
+  const out = new Set<string>();
+  const text = raw.normalize('NFC').trim();
+  if (!text) return out;
+
+  const letterRe = opts.maxLetter === 'D' ? /^[A-D]$/i : /^[A-F]$/i;
+  const isValidLetter = (ch: string) => letterRe.test(ch);
+  const digitToLetter = (ch: string): string | null => {
+    if (!opts.allowDigits) return null;
+    if (ch === '1') return 'A';
+    if (ch === '2') return 'B';
+    if (ch === '3') return 'C';
+    if (ch === '4') return 'D';
+    return null;
+  };
+  const isWordChar = (ch: string | undefined) => Boolean(ch && /[\p{L}\p{N}]/u.test(ch));
+
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < text.length && /\s/.test(text[pos]!)) pos++;
+  };
+
+  const peekWordAt = (start: number): { word: string; end: number } => {
+    let end = start;
+    while (end < text.length && isWordChar(text[end])) end++;
+    return { word: text.slice(start, end), end };
+  };
+
+  let keyKind: 'letter' | 'digit' | null = null;
+
+  const readToken = (requireUppercaseCompact: boolean): boolean => {
+    skipWs();
+    if (pos >= text.length) return false;
+    const { word, end } = peekWordAt(pos);
+    if (!word) return false;
+    // Reject variables that clearly start an equation like "a = F/m"
+    const after = text.slice(end).trimStart();
+    if (after.startsWith('=')) return false;
+
+    const chars = [...word];
+    if (keyKind !== 'digit' && chars.every((c) => isValidLetter(c))) {
+      // Multi-letter compact runs (e.g. "AC", "ABD") must be uppercase with distinct letters
+      // so ordinary lowercase words like "ba", "ca", "da", "cafe" are never misread as CHECK keys.
+      if (chars.length > 1) {
+        if (chars.length > 6) return false;
+        if (requireUppercaseCompact && word !== word.toUpperCase()) return false;
+        const uniq = new Set(chars.map((c) => c.toUpperCase()));
+        if (uniq.size !== chars.length) return false;
+      }
+      keyKind = 'letter';
+      for (const c of chars) out.add(c.toUpperCase());
+      pos = end;
+      return true;
+    }
+
+    if (
+      keyKind !== 'letter' &&
+      opts.allowDigits &&
+      chars.length <= 4 &&
+      chars.every((c) => digitToLetter(c) !== null)
+    ) {
+      // Reject decimal numbers such as "2.0"
+      if (text[end] === '.' && /\d/.test(text[end + 1] ?? '')) return false;
+      const uniq = new Set(chars);
+      if (uniq.size !== chars.length) return false;
+      keyKind = 'digit';
+      for (const c of chars) {
+        const mapped = digitToLetter(c);
+        if (mapped) out.add(mapped);
+      }
+      pos = end;
+      return true;
+    }
+
+    return false;
+  };
+
+  if (!readToken(true)) return out;
+
+  while (pos < text.length) {
+    const save = pos;
+    skipWs();
+    if (pos >= text.length) break;
+    const hadSpace = pos > save;
+    const ch = text[pos]!;
+
+    // Stop immediately at explanation/punctuation boundaries (including both em-dash and en-dash)
+    if (
+      ch === '(' ||
+      ch === '[' ||
+      ch === ';' ||
+      ch === ':' ||
+      ch === '—' ||
+      ch === '–' ||
+      ch === '.' ||
+      ch === ')'
+    ) {
+      break;
+    }
+
+    const rest = text.slice(pos);
+    const conjMatch = /^(?:v[aà]|and)(?=\s|$)/i.exec(rest);
+    if (conjMatch) {
+      pos += conjMatch[0].length;
+      if (readToken(true)) continue;
+      pos = save;
+      break;
+    }
+
+    // Spaced hyphen ("B - A là sai", "B - AC", "B - F") introduces an explanation; only tight "A-C" joins keys
+    if (ch === '-') {
+      if (hadSpace) break;
+      pos++;
+      if (pos < text.length && !/\s/.test(text[pos]!) && readToken(true)) continue;
+      pos = save;
+      break;
+    }
+
+    if (ch === ',' || ch === '+' || ch === '&' || ch === '/' || ch === '|') {
+      pos++;
+      if (readToken(true)) continue;
+      pos = save;
+      break;
+    }
+
+    // Space-separated subsequent key (e.g. "A C"): letters only, uppercase, never digits (avoids "A 2 điểm")
+    if (hadSpace && keyKind === 'letter') {
+      const { word } = peekWordAt(pos);
+      if (
+        word.length > 0 &&
+        word === word.toUpperCase() &&
+        [...word].every((c) => isValidLetter(c)) &&
+        readToken(true)
+      ) {
+        continue;
+      }
+    }
+
+    break;
+  }
+
+  return out;
+}
+
+/**
  * Parses Vietnamese quick-paste question text copied from Word, PDF, or AI chat.
  */
 export function parseQuickPaste(
@@ -77,9 +229,21 @@ export function parseQuickPaste(
       continue;
     }
 
-    // Start a new block if a line clearly begins "Câu N:" / "Bài N:" even without blank lines
+    // Start a new block on explicit "Câu N:" / "Bài N:", or on numbered "2. ..." once the
+    // previous non-ORDER block already has options or an answer-key line (preserves numbered stems/lists).
     const isExplicitQuestionStart = /^(?:c[aâ]u|b[aà]i|question|q)\s*\d+\s*[:.)\-]/i.test(trimmed);
-    if (isExplicitQuestionStart && current && current.lines.length > 0) {
+    const isNumberedQuestionStart = /^\d+\s*[.)]\s+/.test(trimmed);
+    const prevBlockHasBody =
+      current !== null &&
+      current.lines.some((l) => OPTION_LINE_RE.test(l) || ANSWER_KEY_RE.test(l));
+    const prevBlockIsOrder =
+      current !== null &&
+      /\[(?:sắp\s*xếp|thứ\s*tự|order)\]/i.test(current.lines[0] ?? '');
+    if (
+      current &&
+      current.lines.length > 0 &&
+      (isExplicitQuestionStart || (isNumberedQuestionStart && prevBlockHasBody && !prevBlockIsOrder))
+    ) {
       blocks.push(current);
       current = null;
     }
@@ -167,9 +331,10 @@ export function parseQuickPaste(
         const letter = (optMatch[2] ?? optMatch[3] ?? '').toUpperCase();
         let text = (optMatch[4] ?? '').trim();
         let inlineMark = false;
-        if (/\s*(?:\[x\]|\(đúng\)|\*)$/i.test(text)) {
+        // Only recognize explicit trailing [x] or (đúng); leave trailing '*' alone so footnotes stay intact
+        if (/\s*(?:\[x\]|\(đúng\))$/i.test(text)) {
           inlineMark = true;
-          text = text.replace(/\s*(?:\[x\]|\(đúng\)|\*)$/i, '').trim();
+          text = text.replace(/\s*(?:\[x\]|\(đúng\))$/i, '').trim();
         }
         options.push({ letter, text, starred: starPrefix || inlineMark });
         continue;
@@ -304,11 +469,9 @@ export function parseQuickPaste(
       continue;
     }
 
-    const keyLetters = new Set<string>();
-    if (answerKeyText) {
-      const tokens = answerKeyText.toUpperCase().match(/\b[A-F]\b/g) ?? [];
-      for (const tok of tokens) keyLetters.add(tok);
-    }
+    const keyLetters = answerKeyText
+      ? parseChoiceAnswerKey(answerKeyText, { maxLetter: 'F' })
+      : new Set<string>();
 
     const abcdAnswers: ABCDAnswer[] = options.slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION).map((o) => ({
       answer: o.text.slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),

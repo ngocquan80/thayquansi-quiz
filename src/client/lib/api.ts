@@ -83,7 +83,15 @@ export interface RoomStatusResponse {
 
 export async function getRoomStatus(pin: string): Promise<RoomStatusResponse> {
   const resp = await fetch(`/api/rooms/${encodeURIComponent(pin)}`, { cache: 'no-store' });
-  const data = (await resp.json().catch(() => ({}))) as Partial<RoomStatusResponse> & {
+  let parsedJson: unknown = null;
+  let validJson = false;
+  try {
+    parsedJson = await resp.json();
+    validJson = Boolean(parsedJson && typeof parsedJson === 'object');
+  } catch {
+    validJson = false;
+  }
+  const data = (validJson ? parsedJson : {}) as Partial<RoomStatusResponse> & {
     code?: string;
     message?: string;
   };
@@ -99,7 +107,8 @@ export async function getRoomStatus(pin: string): Promise<RoomStatusResponse> {
   if (resp.status === 404 || resp.status === 400) {
     return { exists: false };
   }
-  if (!resp.ok) {
+  if (!resp.ok || !validJson || typeof data.exists !== 'boolean') {
+    // Guard against captive portals or proxy errors returning HTTP 200 HTML instead of room JSON
     return {
       exists: false,
       networkError: true,
@@ -108,7 +117,7 @@ export async function getRoomStatus(pin: string): Promise<RoomStatusResponse> {
   }
   return {
     ...data,
-    exists: Boolean(data.exists),
+    exists: data.exists,
   };
 }
 

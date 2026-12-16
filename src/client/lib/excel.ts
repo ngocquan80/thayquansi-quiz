@@ -4,6 +4,7 @@
 
 import readXlsxFile from 'read-excel-file';
 import writeXlsxFile from 'write-excel-file/browser';
+import { parseChoiceAnswerKey } from '../../shared/quick-paste';
 import { sanitizeSpreadsheetCell } from '../../shared/scoring';
 import {
   LIMITS,
@@ -23,15 +24,15 @@ export interface ExcelImportResult {
 
 export async function downloadExcelTemplate(): Promise<void> {
   const header = [
-    { value: 'Dạng (ABCD/CHECK/TEXT/VOTING/ORDER)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Câu hỏi (hỗ trợ KaTeX $...$)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Thời gian (giây)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Đáp án A', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Đáp án B', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Đáp án C', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Đáp án D', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Đáp án đúng (A / A,C / chữ cách bởi |)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Giải thích (không bắt buộc)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
+    { value: 'Dạng (ABCD/CHECK/TEXT/VOTING/ORDER)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Câu hỏi (hỗ trợ KaTeX $...$)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Thời gian (giây)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Đáp án A', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Đáp án B', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Đáp án C', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Đáp án D', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Đáp án đúng (A / A,C / chữ cách bởi |)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Giải thích (không bắt buộc)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
   ];
 
   const sampleRows = [
@@ -113,11 +114,7 @@ function cellText(val: unknown): string {
   return String(val).trim();
 }
 
-export async function importExcelQuestions(file: File): Promise<ExcelImportResult> {
-  if (file.size > 10 * 1024 * 1024) {
-    return { questions: [], errors: ['Tệp Excel vượt quá 10 MiB.'] };
-  }
-  const rows = await readXlsxFile(file);
+export function parseExcelRows(rows: ReadonlyArray<ReadonlyArray<unknown>>): ExcelImportResult {
   if (rows.length < 2) {
     return { questions: [], errors: ['Tệp Excel chưa có dữ liệu câu hỏi (cần ít nhất 1 dòng dưới tiêu đề).'] };
   }
@@ -127,9 +124,10 @@ export async function importExcelQuestions(file: File): Promise<ExcelImportResul
 
   for (let r = 1; r < Math.min(rows.length, LIMITS.MAX_IMPORT_QUESTIONS + 1); r++) {
     const row = rows[r] ?? [];
-    const rawType = cellText(row[0]).toUpperCase() || 'ABCD';
+    const rawTypeCell = cellText(row[0]).toUpperCase();
     const stem = cellText(row[1]).slice(0, LIMITS.MAX_QUESTION_TEXT_LENGTH);
-    if (!rawType && !stem) continue;
+    if (!rawTypeCell && !stem) continue;
+    const rawType = rawTypeCell || 'ABCD';
     if (!stem) {
       errors.push(`Dòng ${r + 1}: Thiếu nội dung câu hỏi.`);
       continue;
@@ -213,13 +211,7 @@ export async function importExcelQuestions(file: File): Promise<ExcelImportResul
       { letter: 'D', text: cellText(row[6]) },
     ].filter((x) => x.text.length > 0);
 
-    const keyTokens = new Set((keyRaw.toUpperCase().match(/\b[A-D1-4]\b/g) ?? []).map((t) => {
-      if (t === '1') return 'A';
-      if (t === '2') return 'B';
-      if (t === '3') return 'C';
-      if (t === '4') return 'D';
-      return t;
-    }));
+    const keyTokens = parseChoiceAnswerKey(keyRaw, { maxLetter: 'D', allowDigits: true });
 
     const abcd: ABCDAnswer[] = rawOptsWithLetter.map((o) => ({
       answer: o.text.slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
@@ -246,6 +238,14 @@ export async function importExcelQuestions(file: File): Promise<ExcelImportResul
   return { questions, errors };
 }
 
+export async function importExcelQuestions(file: File): Promise<ExcelImportResult> {
+  if (file.size > 10 * 1024 * 1024) {
+    return { questions: [], errors: ['Tệp Excel vượt quá 10 MiB.'] };
+  }
+  const rows = await readXlsxFile(file);
+  return parseExcelRows(rows);
+}
+
 export async function exportResultsToExcel(payload: RoomExportPayload): Promise<void> {
   const sorted = [...payload.players].sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
   const ansMap = new Map<string, string>();
@@ -255,15 +255,15 @@ export async function exportResultsToExcel(payload: RoomExportPayload): Promise<
   }
 
   const headerRow = [
-    { value: 'Hạng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Tên hiển thị', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Tổng điểm', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Số câu đúng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
+    { value: 'Hạng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Tên hiển thị', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Tổng điểm', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Số câu đúng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
     ...payload.questions.map((q) => ({
       value: `Câu ${q.index + 1}`,
       fontWeight: 'bold' as const,
       backgroundColor: '#1E3A5F',
-      color: '#FFFFFF',
+      textColor: '#FFFFFF',
     })),
   ];
 
@@ -279,9 +279,9 @@ export async function exportResultsToExcel(payload: RoomExportPayload): Promise<
   ]);
 
   const qHeader = [
-    { value: 'STT', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Dạng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
-    { value: 'Nội dung câu hỏi', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', color: '#FFFFFF' },
+    { value: 'STT', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Dạng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Nội dung câu hỏi', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
   ];
   const qRows = payload.questions.map((q) => [
     { value: q.index + 1, type: Number },

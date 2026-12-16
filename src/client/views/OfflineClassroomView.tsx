@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // 100% browser-side offline mode: Classroom Team Projector + Individual Self-Practice.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getTileTheme } from '../../shared/palette';
 import { normalizeTextAnswer } from '../../shared/scoring';
 import type {
@@ -16,32 +16,85 @@ import { MathText } from '../components/MathText';
 import { isSoundMuted, setSoundMuted, soundFx } from '../lib/audio';
 import { buildStandalonePracticeHtml, triggerFileDownload } from '../lib/offline-html';
 
-interface OfflineClassroomViewProps {
-  deck: QuizDeck;
-  initialMode: 'projector' | 'practice';
-  onExit: () => void;
-}
-
-interface Team {
+export interface OfflineTeam {
   name: string;
   score: number;
 }
 
+export interface OfflinePracticeRecord {
+  ok: boolean | null;
+  msg: string;
+  choice?: number | null;
+  checks?: number[];
+  text?: string;
+  order?: Array<{ answer: string; orig: number }>;
+}
+
+export interface OfflineSessionSnapshot {
+  mode: 'projector' | 'practice';
+  qIdx: number;
+  teams: OfflineTeam[];
+  practiceResults: Record<number, OfflinePracticeRecord>;
+  finished: boolean;
+}
+
+interface OfflineClassroomViewProps {
+  deck: QuizDeck;
+  initialMode: 'projector' | 'practice';
+  initialSession?: OfflineSessionSnapshot | null;
+  onSessionChange?: (deckId: string, snapshot: OfflineSessionSnapshot) => void;
+  onExit: () => void;
+}
+
+const DEFAULT_TEAMS: OfflineTeam[] = [
+  { name: 'Tổ 1', score: 0 },
+  { name: 'Tổ 2', score: 0 },
+  { name: 'Tổ 3', score: 0 },
+  { name: 'Tổ 4', score: 0 },
+];
+
 function shuffleOrder(items: OrderAnswer[]): Array<{ answer: string; orig: number }> {
   const arr = items.map((a, i) => ({ answer: a.answer, orig: i }));
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = arr[i]!;
-    arr[i] = arr[j]!;
-    arr[j] = tmp;
+  if (arr.length < 2) return arr;
+  const allSame = arr.every((x) => x.answer === arr[0]!.answer);
+  for (let tries = 0; tries < 10; tries++) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = arr[i]!;
+      arr[i] = arr[j]!;
+      arr[j] = tmp;
+    }
+    if (allSame || arr.some((x, i) => x.orig !== i)) return arr;
+  }
+  if (!allSame) {
+    const tmp = arr[0]!;
+    arr[0] = arr[1]!;
+    arr[1] = tmp;
   }
   return arr;
 }
 
-export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClassroomViewProps) {
-  const [mode, setMode] = useState<'projector' | 'practice'>(initialMode);
-  const [qIdx, setQIdx] = useState(0);
-  const [revealed, setRevealed] = useState(false);
+export function OfflineClassroomView({
+  deck,
+  initialMode,
+  initialSession = null,
+  onSessionChange,
+  onExit,
+}: OfflineClassroomViewProps) {
+  const clampedStartIdx = Math.max(
+    0,
+    Math.min(
+      Math.max(0, deck.questions.length - 1),
+      Number.isInteger(initialSession?.qIdx) ? initialSession!.qIdx : 0,
+    ),
+  );
+  const startMode = initialSession?.mode ?? initialMode;
+  const startResults = initialSession?.practiceResults ?? {};
+  const startRec = startMode === 'practice' ? startResults[clampedStartIdx] : undefined;
+
+  const [mode, setMode] = useState<'projector' | 'practice'>(startMode);
+  const [qIdx, setQIdx] = useState(clampedStartIdx);
+  const [revealed, setRevealed] = useState(Boolean(startRec));
   const [running, setRunning] = useState(false);
   const [muted, setMuted] = useState(isSoundMuted());
 
@@ -50,36 +103,89 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
   const [secondsLeft, setSecondsLeft] = useState(timeLimit);
 
   // Team scoreboard (Projector mode)
-  const [teams, setTeams] = useState<Team[]>([
-    { name: 'Tổ 1', score: 0 },
-    { name: 'Tổ 2', score: 0 },
-    { name: 'Tổ 3', score: 0 },
-    { name: 'Tổ 4', score: 0 },
-  ]);
-
-  // Individual Self-Practice state
-  const [practiceCorrect, setPracticeCorrect] = useState(0);
-  const [practiceTotal, setPracticeTotal] = useState(0);
-  const [practiceChoice, setPracticeChoice] = useState<number | null>(null);
-  const [practiceChecks, setPracticeChecks] = useState<number[]>([]);
-  const [practiceText, setPracticeText] = useState('');
-  const [practiceOrder, setPracticeOrder] = useState<Array<{ answer: string; orig: number }>>(() =>
-    currentQ?.type === 'ORDER' ? shuffleOrder(currentQ.answers as OrderAnswer[]) : [],
+  const [teams, setTeams] = useState<OfflineTeam[]>(() =>
+    initialSession?.teams && initialSession.teams.length >= 2
+      ? initialSession.teams.slice(0, 6).map((t) => ({ name: t.name, score: Math.max(0, Number(t.score) || 0) }))
+      : DEFAULT_TEAMS.map((t) => ({ ...t })),
   );
-  const [practiceFeedback, setPracticeFeedback] = useState<{ ok: boolean | null; msg: string } | null>(null);
-  const [finished, setFinished] = useState(false);
 
-  const loadQuestion = (nextIdx: number) => {
+  // Individual Self-Practice state keyed per question index (prevents double-counting on Back)
+  const [practiceResults, setPracticeResults] = useState<Record<number, OfflinePracticeRecord>>(startResults);
+  const [practiceChoice, setPracticeChoice] = useState<number | null>(startRec?.choice ?? null);
+  const [practiceChecks, setPracticeChecks] = useState<number[]>(startRec?.checks ?? []);
+  const [practiceText, setPracticeText] = useState(startRec?.text ?? '');
+  const [practiceOrder, setPracticeOrder] = useState<Array<{ answer: string; orig: number }>>(() => {
+    if (startRec?.order && startRec.order.length > 0) return startRec.order;
+    return currentQ?.type === 'ORDER' ? shuffleOrder(currentQ.answers as OrderAnswer[]) : [];
+  });
+  const [practiceFeedback, setPracticeFeedback] = useState<{ ok: boolean | null; msg: string } | null>(
+    startRec ? { ok: startRec.ok, msg: startRec.msg } : null,
+  );
+  const [practiceWarn, setPracticeWarn] = useState('');
+  const [finished, setFinished] = useState(Boolean(initialSession?.finished));
+
+  const { gradedTotal, votingCount, answeredGraded, practiceCorrect, skippedGraded } = useMemo(() => {
+    let graded = 0;
+    let voting = 0;
+    let answered = 0;
+    let correct = 0;
+    deck.questions.forEach((q, i) => {
+      if (q.type === 'VOTING') {
+        voting++;
+        return;
+      }
+      graded++;
+      const rec = practiceResults[i];
+      if (rec && rec.ok !== null) {
+        answered++;
+        if (rec.ok === true) correct++;
+      }
+    });
+    return {
+      gradedTotal: graded,
+      votingCount: voting,
+      answeredGraded: answered,
+      practiceCorrect: correct,
+      skippedGraded: Math.max(0, graded - answered),
+    };
+  }, [deck.questions, practiceResults]);
+
+  useEffect(() => {
+    onSessionChange?.(deck.id, { mode, qIdx, teams, practiceResults, finished });
+  }, [deck.id, mode, qIdx, teams, practiceResults, finished, onSessionChange]);
+
+  const loadQuestion = (
+    nextIdx: number,
+    nextMode: 'projector' | 'practice' = mode,
+    resultsMap: Record<number, OfflinePracticeRecord> = practiceResults,
+  ) => {
     const q = deck.questions[nextIdx];
+    const rec = nextMode === 'practice' ? resultsMap[nextIdx] : undefined;
     setQIdx(nextIdx);
-    setRevealed(false);
     setRunning(false);
     setSecondsLeft(Math.max(5, Number(q?.time) || 20));
-    setPracticeChoice(null);
-    setPracticeChecks([]);
-    setPracticeText('');
-    setPracticeFeedback(null);
-    setPracticeOrder(q?.type === 'ORDER' ? shuffleOrder(q.answers as OrderAnswer[]) : []);
+    setPracticeWarn('');
+    if (rec) {
+      setRevealed(true);
+      setPracticeChoice(rec.choice ?? null);
+      setPracticeChecks(rec.checks ?? []);
+      setPracticeText(rec.text ?? '');
+      setPracticeFeedback({ ok: rec.ok, msg: rec.msg });
+      setPracticeOrder(
+        rec.order && rec.order.length > 0
+          ? rec.order
+          : q?.type === 'ORDER'
+            ? shuffleOrder(q.answers as OrderAnswer[])
+            : [],
+      );
+    } else {
+      setRevealed(false);
+      setPracticeChoice(null);
+      setPracticeChecks([]);
+      setPracticeText('');
+      setPracticeFeedback(null);
+      setPracticeOrder(q?.type === 'ORDER' ? shuffleOrder(q.answers as OrderAnswer[]) : []);
+    }
   };
 
   useEffect(() => {
@@ -109,79 +215,95 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
     setTeams((prev) => prev.map((t, i) => (i === idx ? { ...t, score: Math.max(0, t.score + delta) } : t)));
   };
 
-  const handlePracticeAbcd = (optIdx: number) => {
-    if (!currentQ || revealed) return;
-    setPracticeChoice(optIdx);
+  const recordPractice = (rec: OfflinePracticeRecord) => {
+    setPracticeResults((prev) => (prev[qIdx] ? prev : { ...prev, [qIdx]: rec }));
+    setPracticeFeedback({ ok: rec.ok, msg: rec.msg });
     setRevealed(true);
+    setPracticeWarn('');
+  };
+
+  const handlePracticeAbcd = (optIdx: number) => {
+    if (!currentQ || revealed || practiceResults[qIdx]) return;
+    setPracticeChoice(optIdx);
     if (currentQ.type === 'VOTING') {
       soundFx.submit();
-      setPracticeFeedback({ ok: null, msg: 'Đã ghi nhận lựa chọn (câu bình chọn không tính điểm).' });
+      recordPractice({
+        ok: null,
+        choice: optIdx,
+        msg: 'Đã ghi nhận lựa chọn (câu bình chọn không tính điểm).',
+      });
       return;
     }
-    const right = Boolean((currentQ.answers as ABCDAnswer[])[optIdx]?.right);
-    setPracticeTotal((n) => n + 1);
+    const right = (currentQ.answers as ABCDAnswer[])[optIdx]?.right === true;
     if (right) {
-      setPracticeCorrect((n) => n + 1);
       soundFx.correct();
-      setPracticeFeedback({ ok: true, msg: 'Chính xác!' });
+      recordPractice({ ok: true, choice: optIdx, msg: 'Chính xác!' });
     } else {
       soundFx.wrong();
-      setPracticeFeedback({ ok: false, msg: 'Chưa đúng. Đáp án đúng đã được đánh dấu bên dưới.' });
+      recordPractice({
+        ok: false,
+        choice: optIdx,
+        msg: 'Chưa đúng. Đáp án đúng đã được đánh dấu bên dưới.',
+      });
     }
   };
 
   const handlePracticeCheckSubmit = () => {
-    if (!currentQ || revealed) return;
+    if (!currentQ || revealed || practiceResults[qIdx]) return;
     const opts = currentQ.answers as ABCDAnswer[];
     const set = new Set(practiceChecks);
-    const ok = opts.every((o, i) => Boolean(o.right) === set.has(i));
-    setRevealed(true);
-    setPracticeTotal((n) => n + 1);
+    const ok = opts.every((o, i) => (o.right === true) === set.has(i));
     if (ok) {
-      setPracticeCorrect((n) => n + 1);
       soundFx.correct();
-      setPracticeFeedback({ ok: true, msg: 'Chính xác trọn bộ!' });
+      recordPractice({ ok: true, checks: [...practiceChecks], msg: 'Chính xác trọn bộ!' });
     } else {
       soundFx.wrong();
-      setPracticeFeedback({ ok: false, msg: 'Chưa khớp toàn bộ đáp án đúng.' });
+      recordPractice({ ok: false, checks: [...practiceChecks], msg: 'Chưa khớp toàn bộ đáp án đúng.' });
     }
   };
 
   const handlePracticeTextSubmit = () => {
-    if (!currentQ || revealed) return;
+    if (!currentQ || revealed || practiceResults[qIdx]) return;
+    if (!practiceText.trim()) {
+      setPracticeWarn('Vui lòng nhập câu trả lời trước khi kiểm tra.');
+      return;
+    }
     const accepted = currentQ.answers as TextAnswer[];
     const ok = accepted.some(
       (a) =>
-        normalizeTextAnswer(practiceText, a.case_sensitive) ===
-        normalizeTextAnswer(a.answer, a.case_sensitive),
+        normalizeTextAnswer(practiceText, a.case_sensitive === true) ===
+        normalizeTextAnswer(a.answer, a.case_sensitive === true),
     );
-    setRevealed(true);
-    setPracticeTotal((n) => n + 1);
     if (ok) {
-      setPracticeCorrect((n) => n + 1);
       soundFx.correct();
-      setPracticeFeedback({ ok: true, msg: 'Chính xác!' });
+      recordPractice({ ok: true, text: practiceText, msg: 'Chính xác!' });
     } else {
       soundFx.wrong();
-      setPracticeFeedback({
+      recordPractice({
         ok: false,
+        text: practiceText,
         msg: `Chưa đúng. Đáp án chấp nhận: ${accepted.map((a) => a.answer).join(' | ')}`,
       });
     }
   };
 
   const handlePracticeOrderSubmit = () => {
-    if (!currentQ || revealed) return;
+    if (!currentQ || revealed || practiceResults[qIdx]) return;
     const ok = practiceOrder.every((item, pos) => item.orig === pos);
-    setRevealed(true);
-    setPracticeTotal((n) => n + 1);
     if (ok) {
-      setPracticeCorrect((n) => n + 1);
       soundFx.correct();
-      setPracticeFeedback({ ok: true, msg: 'Thứ tự hoàn toàn chính xác!' });
+      recordPractice({
+        ok: true,
+        order: practiceOrder.map((x) => ({ ...x })),
+        msg: 'Thứ tự hoàn toàn chính xác!',
+      });
     } else {
       soundFx.wrong();
-      setPracticeFeedback({ ok: false, msg: 'Chưa đúng thứ tự. Xem đáp án chuẩn bên dưới.' });
+      recordPractice({
+        ok: false,
+        order: practiceOrder.map((x) => ({ ...x })),
+        msg: 'Chưa đúng thứ tự. Xem đáp án chuẩn bên dưới.',
+      });
     }
   };
 
@@ -210,7 +332,7 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
             onClick={() => {
               setMode('projector');
               setFinished(false);
-              loadQuestion(qIdx);
+              loadQuestion(qIdx, 'projector');
             }}
           >
             Chiếu lớp chia đội
@@ -221,9 +343,7 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
             onClick={() => {
               setMode('practice');
               setFinished(false);
-              setPracticeCorrect(0);
-              setPracticeTotal(0);
-              loadQuestion(0);
+              loadQuestion(qIdx, 'practice');
             }}
           >
             Tự luyện
@@ -242,9 +362,15 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
           <div className="card arena-card stack-md center-text">
             <h1>Hoàn thành bộ đề!</h1>
             {mode === 'practice' ? (
-              <p className="big-score">
-                Kết quả tự luyện: {practiceCorrect} / {practiceTotal} câu đúng
-              </p>
+              <div className="stack-xs">
+                <p className="big-score">
+                  Kết quả tự luyện: {practiceCorrect} / {gradedTotal} câu đúng
+                </p>
+                <p className="muted">
+                  Đã làm: {answeredGraded} · Bỏ qua: {skippedGraded}
+                  {votingCount > 0 ? ` · Không tính ${votingCount} câu bình chọn` : ''}
+                </p>
+              </div>
             ) : (
               <div className="team-podium">
                 {[...teams]
@@ -264,9 +390,12 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
                 className="btn btn-primary btn-lg"
                 onClick={() => {
                   setFinished(false);
-                  setPracticeCorrect(0);
-                  setPracticeTotal(0);
-                  loadQuestion(0);
+                  if (mode === 'practice') {
+                    setPracticeResults({});
+                    loadQuestion(0, 'practice', {});
+                  } else {
+                    loadQuestion(0, 'projector');
+                  }
                 }}
               >
                 Chơi lại từ câu 1
@@ -308,7 +437,7 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
               )}
               {mode === 'practice' && (
                 <span className="pill-meta">
-                  Đúng: {practiceCorrect}/{practiceTotal}
+                  Đúng: {practiceCorrect}/{answeredGraded} (tổng {gradedTotal})
                 </span>
               )}
             </div>
@@ -331,7 +460,7 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
               <div className="tile-grid">
                 {(currentQ.answers as Array<ABCDAnswer | VotingAnswer>).map((ans, idx) => {
                   const th = getTileTheme(idx);
-                  const isRight = currentQ.type === 'ABCD' && 'right' in ans && ans.right;
+                  const isRight = currentQ.type === 'ABCD' && 'right' in ans && ans.right === true;
                   const cls = [
                     'answer-tile',
                     revealed && isRight ? 'tile-correct' : '',
@@ -367,11 +496,12 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
                   {(currentQ.answers as ABCDAnswer[]).map((ans, idx) => {
                     const th = getTileTheme(idx);
                     const checked = practiceChecks.includes(idx);
+                    const isRight = ans.right === true;
                     const cls = [
                       'answer-tile',
                       checked ? 'tile-selected' : '',
-                      revealed && ans.right ? 'tile-correct' : '',
-                      revealed && !ans.right ? 'tile-dim' : '',
+                      revealed && isRight ? 'tile-correct' : '',
+                      revealed && !isRight ? 'tile-dim' : '',
                     ].join(' ');
                     return (
                       <button
@@ -392,7 +522,7 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
                         <span className="tile-label">
                           <MathText text={ans.answer} />
                         </span>
-                        {revealed && ans.right && <span className="tile-check">✓ Đúng</span>}
+                        {revealed && isRight && <span className="tile-check">✓ Đúng</span>}
                       </button>
                     );
                   })}
@@ -420,6 +550,11 @@ export function OfflineClassroomView({ deck, initialMode, onExit }: OfflineClass
                         if (e.key === 'Enter') handlePracticeTextSubmit();
                       }}
                     />
+                    {practiceWarn && (
+                      <div className="alert alert-err" role="alert">
+                        {practiceWarn}
+                      </div>
+                    )}
                     {!revealed && (
                       <button type="button" className="btn btn-primary btn-lg" onClick={handlePracticeTextSubmit}>
                         Kiểm tra đáp án

@@ -119,6 +119,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
     let retryTimer: number | null = null;
     let pingTimer: number | null = null;
     let attempt = 0;
+    let lastRevealSoundQ = -1;
     endedRef.current = false;
 
     const connect = () => {
@@ -169,7 +170,13 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
           } else if (msg.state.phase !== 'QUESTION') {
             clearPendingSubmit();
           }
-          if (msg.state.phase === 'REVEAL' && msg.state.myLastResult && msg.state.hasAnswered) {
+          if (
+            msg.state.phase === 'REVEAL' &&
+            msg.state.myLastResult &&
+            msg.state.hasAnswered &&
+            lastRevealSoundQ !== msg.state.questionIndex
+          ) {
+            lastRevealSoundQ = msg.state.questionIndex;
             if (msg.state.myLastResult.isCorrect === true) soundFx.correct();
             else if (msg.state.myLastResult.isCorrect === false) soundFx.wrong();
           }
@@ -216,8 +223,34 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
           return;
         }
         attempt++;
+        const delay = Math.min(8000, 1000 * attempt) + Math.floor(Math.random() * 800);
+        const shouldProbe = attempt === 1 || attempt % 5 === 0;
         setConnStatus('reconnecting');
-        retryTimer = window.setTimeout(connect, Math.min(8000, 1000 * attempt));
+        retryTimer = window.setTimeout(async () => {
+          if (!alive || endedRef.current) return;
+          if (shouldProbe) {
+            try {
+              const status = await getRoomStatus(session.pin);
+              if (!alive || endedRef.current) return;
+              if (!status.exists && !status.rateLimited && !status.networkError) {
+                endedRef.current = true;
+                clearPlayerSession(session.pin);
+                lastQIdxRef.current = -1;
+                setState(null);
+                setConfirmedIdx(-1);
+                setSelectedChecks([]);
+                setTextDraft('');
+                setOrderDraft([]);
+                setEndedMsg('Phòng đã đóng hoặc đã tự xóa khỏi máy chủ.');
+                setConnStatus('ended');
+                return;
+              }
+            } catch {
+              // Transient network error; proceed to reconnect backoff
+            }
+          }
+          connect();
+        }, delay);
       };
     };
 

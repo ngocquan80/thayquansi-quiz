@@ -14,7 +14,7 @@ import {
 } from '../../shared/types';
 import { MathText } from '../components/MathText';
 import { QrCodeSvg } from '../components/QrCodeSvg';
-import { buildRoomWsUrl, closeLiveRoom, type ApiError } from '../lib/api';
+import { buildRoomWsUrl, closeLiveRoom, getRoomStatus, type ApiError } from '../lib/api';
 import { isSoundMuted, setSoundMuted, soundFx } from '../lib/audio';
 import { exportResultsToExcel } from '../lib/excel';
 import { triggerFileDownload } from '../lib/offline-html';
@@ -55,6 +55,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
     let retryTimer: number | null = null;
     let pingTimer: number | null = null;
     let attempt = 0;
+    let lastSoundKey = '';
 
     const connect = () => {
       if (!alive || closedByUserRef.current) return;
@@ -85,8 +86,12 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
         if (msg.type === 'host_state') {
           setClockOffsetMs(msg.serverNow - Date.now());
           setState(msg.state);
-          if (msg.state.phase === 'REVEAL') soundFx.reveal();
-          if (msg.state.phase === 'FINISHED') soundFx.podium();
+          const soundKey = `${msg.state.phase}:${msg.state.questionIndex}`;
+          if (soundKey !== lastSoundKey) {
+            lastSoundKey = soundKey;
+            if (msg.state.phase === 'REVEAL') soundFx.reveal();
+            if (msg.state.phase === 'FINISHED') soundFx.podium();
+          }
         } else if (msg.type === 'answer_progress') {
           setState((prev) =>
             prev && prev.questionIndex === msg.questionIndex
@@ -118,8 +123,27 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
         }
         attempt++;
         const delay = Math.min(8000, 1000 * attempt);
+        const shouldProbe = attempt === 1 || attempt % 3 === 0;
         setConnStatus('reconnecting');
-        retryTimer = window.setTimeout(connect, delay);
+        retryTimer = window.setTimeout(async () => {
+          if (!alive || closedByUserRef.current) return;
+          if (shouldProbe) {
+            try {
+              const status = await getRoomStatus(pin);
+              if (!alive || closedByUserRef.current) return;
+              if (!status.exists && !status.rateLimited && !status.networkError) {
+                closedByUserRef.current = true;
+                clearHostSession(pin);
+                setClosedReason('Phòng đã đóng hoặc đã tự xóa khỏi máy chủ.');
+                setConnStatus('closed');
+                return;
+              }
+            } catch {
+              // Transient network failure; proceed to reconnect backoff
+            }
+          }
+          connect();
+        }, delay);
       };
     };
 
@@ -147,13 +171,19 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
       }
       if (state.questionEndsAt === null) return;
       const nowServer = Date.now() + clockOffsetMs;
-      const remMs = Math.max(0, state.questionEndsAt - nowServer);
+      const rawRemMs = state.questionEndsAt - nowServer;
+      const remMs = Math.max(0, rawRemMs);
       const sec = Math.ceil(remMs / 1000);
       setSecondsLeft((prev) => {
         if (sec > 0 && sec <= 5 && sec < prev) soundFx.tick();
         return sec;
       });
-      if (remMs <= 0 && autoRevealedRef.current !== state.questionIndex) {
+      // Wait past the server's 1.5s 4G submission grace window and only mark revealed when WS is OPEN
+      if (
+        rawRemMs <= -1600 &&
+        autoRevealedRef.current !== state.questionIndex &&
+        wsRef.current?.readyState === WebSocket.OPEN
+      ) {
         autoRevealedRef.current = state.questionIndex;
         sendCmd({ type: 'reveal_answer' });
       }

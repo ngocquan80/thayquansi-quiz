@@ -3,6 +3,7 @@
 // Local-only IndexedDB deck store (100% stays on the teacher's browser).
 
 import type { QuizDeck } from '../../shared/types';
+import type { OfflineSessionSnapshot } from '../views/OfflineClassroomView';
 
 const DB_NAME = 'thayquansi_quiz_local';
 const DB_VERSION = 1;
@@ -154,6 +155,174 @@ export function loadPlayerSession(pin: string): PlayerSession | null {
 export function clearPlayerSession(pin: string): void {
   try {
     sessionStorage.removeItem(`tqs_player_${pin}`);
+  } catch {
+    // ignore
+  }
+}
+
+export type EditorDraftTab = 'visual' | 'paste' | 'excel' | 'export';
+
+interface EditorDraftMeta {
+  deckId: string;
+  tab: EditorDraftTab;
+  activeIdx: number;
+  pasteText: string;
+  isDirty: boolean;
+}
+
+export interface LoadedEditorDraft extends EditorDraftMeta {
+  deck: QuizDeck | null;
+}
+
+const EDITOR_DRAFT_META_KEY = 'tqs_editor_draft_meta_v1';
+const EDITOR_DRAFT_DECK_KEY = 'tqs_editor_draft_deck_v1';
+
+export function saveEditorDraft(draft: {
+  deck: QuizDeck;
+  tab: EditorDraftTab;
+  activeIdx: number;
+  pasteText: string;
+  isDirty: boolean;
+}): void {
+  const meta: EditorDraftMeta = {
+    deckId: draft.deck.id,
+    tab: draft.tab,
+    activeIdx: draft.activeIdx,
+    pasteText: draft.pasteText.slice(0, 200_000),
+    isDirty: draft.isDirty,
+  };
+  try {
+    sessionStorage.setItem(EDITOR_DRAFT_META_KEY, JSON.stringify(meta));
+  } catch {
+    // ignore metadata storage errors
+  }
+  try {
+    sessionStorage.setItem(EDITOR_DRAFT_DECK_KEY, JSON.stringify(draft.deck));
+  } catch {
+    // Remove potentially stale deck if an image-heavy deck exceeds sessionStorage quota
+    try {
+      sessionStorage.removeItem(EDITOR_DRAFT_DECK_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function loadEditorDraft(): LoadedEditorDraft | null {
+  try {
+    const rawMeta = sessionStorage.getItem(EDITOR_DRAFT_META_KEY);
+    if (!rawMeta) return null;
+    const meta = JSON.parse(rawMeta) as Partial<EditorDraftMeta>;
+    if (!meta.deckId) return null;
+    const validTab: EditorDraftTab =
+      meta.tab === 'paste' || meta.tab === 'excel' || meta.tab === 'export' ? meta.tab : 'visual';
+    let deck: QuizDeck | null = null;
+    const rawDeck = sessionStorage.getItem(EDITOR_DRAFT_DECK_KEY);
+    if (rawDeck) {
+      try {
+        const parsed = JSON.parse(rawDeck) as Partial<QuizDeck>;
+        if (parsed && parsed.id === meta.deckId && Array.isArray(parsed.questions)) {
+          deck = parsed as QuizDeck;
+        }
+      } catch {
+        deck = null;
+      }
+    }
+    return {
+      deckId: meta.deckId,
+      tab: validTab,
+      activeIdx: typeof meta.activeIdx === 'number' && meta.activeIdx >= 0 ? Math.floor(meta.activeIdx) : 0,
+      pasteText: typeof meta.pasteText === 'string' ? meta.pasteText : '',
+      isDirty: meta.isDirty === true,
+      deck,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearEditorDraft(): void {
+  try {
+    sessionStorage.removeItem(EDITOR_DRAFT_META_KEY);
+    sessionStorage.removeItem(EDITOR_DRAFT_DECK_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+const OFFLINE_DECK_KEY = 'tqs_offline_deck_v1';
+const OFFLINE_STATE_KEY = 'tqs_offline_state_v1';
+
+interface StoredOfflineState {
+  deckId: string;
+  state: OfflineSessionSnapshot;
+}
+
+export interface LoadedOfflineSession {
+  deckId: string;
+  deck: QuizDeck | null;
+  state: OfflineSessionSnapshot;
+}
+
+export function saveOfflineDeck(deck: QuizDeck): void {
+  try {
+    sessionStorage.setItem(OFFLINE_DECK_KEY, JSON.stringify(deck));
+  } catch {
+    try {
+      sessionStorage.removeItem(OFFLINE_DECK_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function saveOfflineState(deckId: string, state: OfflineSessionSnapshot): void {
+  try {
+    const payload: StoredOfflineState = { deckId, state };
+    sessionStorage.setItem(OFFLINE_STATE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadOfflineSession(): LoadedOfflineSession | null {
+  try {
+    const rawState = sessionStorage.getItem(OFFLINE_STATE_KEY);
+    if (!rawState) return null;
+    const parsed = JSON.parse(rawState) as Partial<StoredOfflineState>;
+    if (!parsed.deckId || !parsed.state) return null;
+    const st = parsed.state;
+    const mode = st.mode === 'practice' ? 'practice' : 'projector';
+    const state: OfflineSessionSnapshot = {
+      mode,
+      qIdx: typeof st.qIdx === 'number' && st.qIdx >= 0 ? Math.floor(st.qIdx) : 0,
+      teams: Array.isArray(st.teams) ? st.teams : [],
+      practiceResults:
+        st.practiceResults && typeof st.practiceResults === 'object' ? st.practiceResults : {},
+      finished: st.finished === true,
+    };
+    let deck: QuizDeck | null = null;
+    const rawDeck = sessionStorage.getItem(OFFLINE_DECK_KEY);
+    if (rawDeck) {
+      try {
+        const d = JSON.parse(rawDeck) as Partial<QuizDeck>;
+        if (d && d.id === parsed.deckId && Array.isArray(d.questions)) {
+          deck = d as QuizDeck;
+        }
+      } catch {
+        deck = null;
+      }
+    }
+    return { deckId: parsed.deckId, deck, state };
+  } catch {
+    return null;
+  }
+}
+
+export function clearOfflineSession(): void {
+  try {
+    sessionStorage.removeItem(OFFLINE_DECK_KEY);
+    sessionStorage.removeItem(OFFLINE_STATE_KEY);
   } catch {
     // ignore
   }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Nguyen Ngoc Quan (thayquansi.id.vn)
 // SPDX-License-Identifier: MPL-2.0
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getTileTheme } from '../../shared/palette';
 import { QUICK_PASTE_PLACEHOLDER, parseQuickPaste } from '../../shared/quick-paste';
 import {
@@ -21,20 +21,28 @@ import { MathText } from '../components/MathText';
 import { downloadExcelTemplate, importExcelQuestions } from '../lib/excel';
 import { compressImageFileToWebp } from '../lib/image';
 import { buildStandalonePracticeHtml, triggerFileDownload } from '../lib/offline-html';
+import { saveEditorDraft } from '../lib/storage';
 
 type EditorTab = 'visual' | 'paste' | 'excel' | 'export';
 
 interface DeckEditorViewProps {
   initialDeck: QuizDeck;
   initialTab?: EditorTab;
+  initialActiveIdx?: number;
+  initialPasteText?: string;
+  initialDirty?: boolean;
+  suspendDraftSave?: boolean;
   initialImportNotice?: string;
   initialWarnings?: string[];
+  onDirtyChange?: (dirty: boolean) => void;
   onSave: (deck: QuizDeck) => Promise<void>;
   onBack: () => void;
   onLaunchLive: (deck: QuizDeck) => void;
   onOpenOffline: (deck: QuizDeck, mode: 'projector' | 'practice') => void;
   onExportCqa: (deck: QuizDeck) => void;
 }
+
+const BASE_TIME_OPTIONS = ['10', '15', '20', '25', '30', '45', '60', '90', '120'];
 
 const MATH_SNIPPETS: Array<{ label: string; insert: string; title: string }> = [
   { label: '$x$', insert: '$x$', title: 'Chèn công thức inline' },
@@ -115,10 +123,10 @@ function makeTrueFalseQuestion(): QuizQuestion {
   };
 }
 
-function convertQuestionType(q: QuizQuestion, target: QuizQuestionType): QuizQuestion {
+export function convertQuestionType(q: QuizQuestion, target: QuizQuestionType): QuizQuestion {
   if (q.type === target) return q;
   const fresh = makeNewQuestion(target);
-  return {
+  const base = {
     ...fresh,
     id: q.id,
     question: q.question,
@@ -126,13 +134,86 @@ function convertQuestionType(q: QuizQuestion, target: QuizQuestionType): QuizQue
     image: q.image ?? null,
     explanation: q.explanation,
   };
+
+  const existing = q.answers.slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION).map((a) => ({
+    answer: a.answer,
+    right: 'right' in a ? a.right === true : false,
+  }));
+  const nonEmptyTexts = existing.map((a) => a.answer).filter((s) => s.trim().length > 0);
+  const fromChoice = q.type === 'ABCD' || q.type === 'CHECK';
+
+  if (target === 'ABCD' || target === 'CHECK') {
+    if (fromChoice || q.type === 'VOTING' || q.type === 'ORDER') {
+      const kept: ABCDAnswer[] = existing.map((a) => ({
+        answer: a.answer,
+        right: fromChoice ? a.right : false,
+      }));
+      while (kept.length < LIMITS.MIN_OPTIONS_CHOICE) {
+        kept.push({ answer: '', right: false });
+      }
+      return { ...base, answers: kept };
+    }
+    // TEXT -> ABCD/CHECK: keep non-empty accepted texts as right option(s) and pad to 4
+    if (nonEmptyTexts.length > 0) {
+      const kept: ABCDAnswer[] = nonEmptyTexts.map((answer, idx) => ({
+        answer,
+        right: target === 'ABCD' ? idx === 0 : true,
+      }));
+      while (kept.length < 4) kept.push({ answer: '', right: false });
+      return { ...base, answers: kept };
+    }
+    return base;
+  }
+
+  if (target === 'VOTING') {
+    if (q.type === 'TEXT') {
+      if (nonEmptyTexts.length === 0) return base;
+      const kept: VotingAnswer[] = nonEmptyTexts.map((answer) => ({ answer }));
+      while (kept.length < LIMITS.MIN_OPTIONS_CHOICE) kept.push({ answer: '' });
+      return { ...base, answers: kept };
+    }
+    const kept: VotingAnswer[] = existing.map((a) => ({ answer: a.answer }));
+    while (kept.length < LIMITS.MIN_OPTIONS_CHOICE) kept.push({ answer: '' });
+    return { ...base, answers: kept };
+  }
+
+  if (target === 'ORDER') {
+    if (q.type === 'TEXT') {
+      if (nonEmptyTexts.length === 0) return base;
+      const kept: OrderAnswer[] = nonEmptyTexts.map((answer, id) => ({ answer, id }));
+      while (kept.length < LIMITS.MIN_OPTIONS_CHOICE) kept.push({ answer: '', id: kept.length });
+      return { ...base, answers: kept };
+    }
+    const kept: OrderAnswer[] = existing.map((a, id) => ({ answer: a.answer, id }));
+    while (kept.length < LIMITS.MIN_OPTIONS_CHOICE) kept.push({ answer: '', id: kept.length });
+    return { ...base, answers: kept };
+  }
+
+  // target === 'TEXT'
+  const rightTexts = fromChoice
+    ? existing.filter((a) => a.right && a.answer.trim().length > 0).map((a) => a.answer)
+    : [];
+  const chosen = rightTexts.length > 0 ? rightTexts : nonEmptyTexts;
+  if (chosen.length > 0) {
+    const kept: TextAnswer[] = chosen.slice(0, 12).map((answer) => ({
+      answer,
+      case_sensitive: false,
+    }));
+    return { ...base, answers: kept };
+  }
+  return base;
 }
 
 export function DeckEditorView({
   initialDeck,
   initialTab = 'visual',
+  initialActiveIdx = 0,
+  initialPasteText = '',
+  initialDirty = false,
+  suspendDraftSave = false,
   initialImportNotice = '',
   initialWarnings = [],
+  onDirtyChange,
   onSave,
   onBack,
   onLaunchLive,
@@ -141,19 +222,57 @@ export function DeckEditorView({
 }: DeckEditorViewProps) {
   const [deck, setDeck] = useState<QuizDeck>(() => structuredClone(initialDeck));
   const [tab, setTab] = useState<EditorTab>(initialTab);
-  const [activeIdx, setActiveIdx] = useState<number>(0);
+  const [activeIdx, setActiveIdx] = useState<number>(() =>
+    Math.max(0, Math.min(Math.max(0, initialDeck.questions.length - 1), initialActiveIdx)),
+  );
   const [statusMsg, setStatusMsg] = useState<string>(initialImportNotice);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [importWarnings, setImportWarnings] = useState<string[]>(initialWarnings);
-  const [pasteText, setPasteText] = useState<string>('');
+  const [pasteText, setPasteText] = useState<string>(initialPasteText);
   const [excelErrors, setExcelErrors] = useState<string[]>([]);
   const [imgBusy, setImgBusy] = useState(false);
 
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const xlsxInputRef = useRef<HTMLInputElement | null>(null);
   const stemInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const savedSnapshotRef = useRef<string>(initialDirty ? '' : JSON.stringify(initialDeck));
+  const deckRef = useRef<QuizDeck>(deck);
+  deckRef.current = deck;
+
+  const serializedDeck = useMemo(() => JSON.stringify(deck), [deck]);
+  const isDirty = serializedDeck !== savedSnapshotRef.current || pasteText.trim().length > 0;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (suspendDraftSave) return;
+    const id = window.setTimeout(() => {
+      saveEditorDraft({ deck, tab, activeIdx, pasteText, isDirty });
+    }, 300);
+    return () => window.clearTimeout(id);
+  }, [deck, tab, activeIdx, pasteText, isDirty, suspendDraftSave]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!suspendDraftSave) {
+        saveEditorDraft({ deck: deckRef.current, tab, activeIdx, pasteText, isDirty: true });
+      }
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty, suspendDraftSave, tab, activeIdx, pasteText]);
 
   const activeQ = deck.questions[activeIdx] ?? deck.questions[0] ?? null;
+  const timeOptions = useMemo(() => {
+    const cur = String(activeQ?.time ?? LIMITS.DEFAULT_TIME_SEC);
+    if (BASE_TIME_OPTIONS.includes(cur)) return BASE_TIME_OPTIONS;
+    return [...BASE_TIME_OPTIONS, cur].sort((a, b) => Number(a) - Number(b));
+  }, [activeQ?.time]);
   const answerKeyIssues = useMemo(() => findDeckAnswerKeyIssues(deck.questions), [deck.questions]);
   const issueIndexSet = useMemo(() => new Set(answerKeyIssues.map((it) => it.index)), [answerKeyIssues]);
 
@@ -177,17 +296,36 @@ export function DeckEditorView({
     });
   };
 
-  const handleSave = async (): Promise<boolean> => {
+  const handleSave = async (): Promise<QuizDeck | null> => {
     const trimmedTitle = deck.title.trim();
     if (!trimmedTitle) {
       setErrorMsg('Vui lòng nhập tiêu đề cho bộ đề.');
-      return false;
+      return null;
     }
     const cleanDeck = { ...deck, title: trimmedTitle };
     setDeck(cleanDeck);
-    await onSave(cleanDeck);
+    try {
+      await onSave(cleanDeck);
+    } catch (e) {
+      const isQuota =
+        e instanceof DOMException &&
+        (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+      const detail = isQuota
+        ? 'Bộ nhớ trình duyệt đã đầy (thường gặp ở chế độ ẩn danh hoặc khi chèn nhiều ảnh).'
+        : e instanceof Error
+          ? e.message
+          : 'Lỗi không xác định khi lưu vào máy.';
+      setErrorMsg(
+        `Không thể lưu bộ đề: ${detail} Hãy sang tab "Lưu .cqa / Xuất HTML" để tải bản .cqa dự phòng ngay.`,
+      );
+      return null;
+    }
+    savedSnapshotRef.current = JSON.stringify(cleanDeck);
+    const stillDirty = pasteText.trim().length > 0;
+    saveEditorDraft({ deck: cleanDeck, tab, activeIdx, pasteText, isDirty: stillDirty });
+    onDirtyChange?.(stillDirty);
     flashStatus('Đã lưu bộ đề ngay trên trình duyệt máy thầy/cô.');
-    return true;
+    return cleanDeck;
   };
 
   const handleInsertMath = (snippet: string) => {
@@ -226,18 +364,42 @@ export function DeckEditorView({
     }
   };
 
+  const appendImportedQuestions = (incoming: QuizQuestion[], sourceLabel: string): boolean => {
+    const currentQuestions = deckRef.current.questions;
+    const nonEmpty = currentQuestions.filter((q) => q.question.trim().length > 0);
+    const available = Math.max(0, LIMITS.MAX_IMPORT_QUESTIONS - nonEmpty.length);
+    const actuallyAdded = Math.min(incoming.length, available);
+    const dropped = incoming.length - actuallyAdded;
+
+    if (actuallyAdded === 0) {
+      setErrorMsg(
+        `Bộ đề đã đạt giới hạn tối đa ${LIMITS.MAX_IMPORT_QUESTIONS} câu. Không thể thêm ${incoming.length} câu từ ${sourceLabel}.`,
+      );
+      return false;
+    }
+
+    const merged = [...nonEmpty, ...incoming.slice(0, actuallyAdded)];
+    deckRef.current = { ...deckRef.current, questions: merged };
+    setDeck((prev) => ({ ...prev, questions: merged }));
+    const parts = [`Đã thêm ${actuallyAdded} câu hỏi từ ${sourceLabel}!`];
+    if (dropped > 0) {
+      parts.push(`(Đã bỏ qua ${dropped} câu vì chạm trần ${LIMITS.MAX_IMPORT_QUESTIONS} câu/bộ đề.)`);
+    }
+    if (merged.length > LIMITS.MAX_LIVE_QUESTIONS) {
+      parts.push(
+        `Lưu ý: phòng Live chỉ hỗ trợ tối đa ${LIMITS.MAX_LIVE_QUESTIONS} câu/phòng (chiếu offline dùng được toàn bộ ${merged.length} câu).`,
+      );
+    }
+    flashStatus(parts.join(' '));
+    return true;
+  };
+
   const handleAppendPaste = () => {
     if (pastePreview.questions.length === 0) return;
-    setDeck((prev) => {
-      const nonEmpty = prev.questions.filter((q) => q.question.trim().length > 0);
-      const merged = [...nonEmpty, ...pastePreview.questions].slice(0, LIMITS.MAX_IMPORT_QUESTIONS);
-      return { ...prev, questions: merged };
-    });
-    const added = pastePreview.questions.length;
+    if (!appendImportedQuestions(pastePreview.questions, 'văn bản dán nhanh')) return;
     setPasteText('');
     setTab('visual');
     setActiveIdx(0);
-    flashStatus(`Đã thêm ${added} câu hỏi từ văn bản dán nhanh!`);
   };
 
   const handleExcelFile = async (file: File) => {
@@ -247,15 +409,8 @@ export function DeckEditorView({
       const res = await importExcelQuestions(file);
       setExcelErrors(res.errors);
       if (res.questions.length > 0) {
-        setDeck((prev) => {
-          const nonEmpty = prev.questions.filter((q) => q.question.trim().length > 0);
-          return {
-            ...prev,
-            questions: [...nonEmpty, ...res.questions].slice(0, LIMITS.MAX_IMPORT_QUESTIONS),
-          };
-        });
-        flashStatus(`Đã nhập ${res.questions.length} câu hỏi từ tệp Excel!`);
-        if (res.errors.length === 0) setTab('visual');
+        const ok = appendImportedQuestions(res.questions, 'tệp Excel');
+        if (ok && res.errors.length === 0) setTab('visual');
       }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : 'Không thể đọc tệp Excel.');
@@ -320,7 +475,8 @@ export function DeckEditorView({
             type="button"
             className="btn btn-ghost"
             onClick={async () => {
-              if (await handleSave()) onOpenOffline(deck, 'projector');
+              const saved = await handleSave();
+              if (saved) onOpenOffline(saved, 'projector');
             }}
           >
             Chiếu offline
@@ -329,7 +485,8 @@ export function DeckEditorView({
             type="button"
             className="btn btn-primary"
             onClick={async () => {
-              if (await handleSave()) onLaunchLive(deck);
+              const saved = await handleSave();
+              if (saved) onLaunchLive(saved);
             }}
           >
             Mở phòng Live
@@ -516,7 +673,7 @@ export function DeckEditorView({
                     value={activeQ.time}
                     onChange={(e) => updateQuestion(activeIdx, { time: e.target.value })}
                   >
-                    {['10', '15', '20', '25', '30', '45', '60', '90', '120'].map((s) => (
+                    {timeOptions.map((s) => (
                       <option key={s} value={s}>
                         {s} giây
                       </option>

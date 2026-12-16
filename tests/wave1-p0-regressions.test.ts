@@ -132,13 +132,17 @@ class CountingRoomStore implements RoomStorageAdapter {
     this.counts.countAnswersForQuestion++;
     let c = 0;
     for (const a of this.answers.values()) {
-      if (a.questionIndex === questionIndex) c++;
+      const p = this.players.get(a.playerId);
+      if (a.questionIndex === questionIndex && p && !p.kicked) c++;
     }
     return c;
   }
   getAnswersForQuestion(questionIndex: number) {
     this.counts.getAnswersForQuestion++;
-    return Array.from(this.answers.values()).filter((a) => a.questionIndex === questionIndex);
+    return Array.from(this.answers.values()).filter((a) => {
+      const p = this.players.get(a.playerId);
+      return a.questionIndex === questionIndex && Boolean(p && !p.kicked);
+    });
   }
   getPlayerAnswer(playerId: string, questionIndex: number) {
     return this.answers.get(`${playerId}:${questionIndex}`) ?? null;

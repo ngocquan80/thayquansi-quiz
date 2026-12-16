@@ -408,7 +408,10 @@ class SqliteRoomStore implements RoomStorageAdapter {
   countAnswersForQuestion(questionIndex: number): number {
     const row = this.ctx.storage.sql
       .exec<{ cnt: number }>(
-        'SELECT COUNT(*) AS cnt FROM room_answers WHERE question_index = ?',
+        `SELECT COUNT(*) AS cnt
+         FROM room_answers a
+         INNER JOIN room_players p ON p.id = a.player_id
+         WHERE a.question_index = ? AND p.kicked = 0`,
         questionIndex,
       )
       .one();
@@ -426,7 +429,14 @@ class SqliteRoomStore implements RoomStorageAdapter {
         points: number;
         elapsed_ms: number;
         submitted_at: number;
-      }>('SELECT * FROM room_answers WHERE question_index = ?', questionIndex)
+      }>(
+        `SELECT a.player_id, a.question_index, a.submission_json, a.answer_display,
+                a.is_correct, a.points, a.elapsed_ms, a.submitted_at
+         FROM room_answers a
+         INNER JOIN room_players p ON p.id = a.player_id
+         WHERE a.question_index = ? AND p.kicked = 0`,
+        questionIndex,
+      )
       .toArray()
       .map((r) => ({
         playerId: r.player_id,
@@ -863,7 +873,15 @@ export class QuizRoomDO extends DurableObject<Env> {
               }
             }
           }
-          this.broadcastHostState();
+          const status = this.engine.getPublicStatus();
+          if (
+            status?.exists &&
+            (status.phase === 'REVEAL' || status.phase === 'LEADERBOARD' || status.phase === 'FINISHED')
+          ) {
+            this.broadcastAllStates();
+          } else {
+            this.broadcastHostState();
+          }
         }
         return;
       }
