@@ -16,6 +16,7 @@ import {
   type TextAnswer,
   type VotingAnswer,
 } from '../../shared/types';
+import { findDeckAnswerKeyIssues } from '../../shared/validation';
 import { MathText } from '../components/MathText';
 import { downloadExcelTemplate, importExcelQuestions } from '../lib/excel';
 import { compressImageFileToWebp } from '../lib/image';
@@ -26,6 +27,8 @@ type EditorTab = 'visual' | 'paste' | 'excel' | 'export';
 interface DeckEditorViewProps {
   initialDeck: QuizDeck;
   initialTab?: EditorTab;
+  initialImportNotice?: string;
+  initialWarnings?: string[];
   onSave: (deck: QuizDeck) => Promise<void>;
   onBack: () => void;
   onLaunchLive: (deck: QuizDeck) => void;
@@ -128,6 +131,8 @@ function convertQuestionType(q: QuizQuestion, target: QuizQuestionType): QuizQue
 export function DeckEditorView({
   initialDeck,
   initialTab = 'visual',
+  initialImportNotice = '',
+  initialWarnings = [],
   onSave,
   onBack,
   onLaunchLive,
@@ -137,8 +142,9 @@ export function DeckEditorView({
   const [deck, setDeck] = useState<QuizDeck>(() => structuredClone(initialDeck));
   const [tab, setTab] = useState<EditorTab>(initialTab);
   const [activeIdx, setActiveIdx] = useState<number>(0);
-  const [statusMsg, setStatusMsg] = useState<string>('');
+  const [statusMsg, setStatusMsg] = useState<string>(initialImportNotice);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [importWarnings, setImportWarnings] = useState<string[]>(initialWarnings);
   const [pasteText, setPasteText] = useState<string>('');
   const [excelErrors, setExcelErrors] = useState<string[]>([]);
   const [imgBusy, setImgBusy] = useState(false);
@@ -148,6 +154,8 @@ export function DeckEditorView({
   const stemInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeQ = deck.questions[activeIdx] ?? deck.questions[0] ?? null;
+  const answerKeyIssues = useMemo(() => findDeckAnswerKeyIssues(deck.questions), [deck.questions]);
+  const issueIndexSet = useMemo(() => new Set(answerKeyIssues.map((it) => it.index)), [answerKeyIssues]);
 
   const pastePreview = useMemo(() => {
     if (!pasteText.trim()) return { questions: [], errors: [] };
@@ -339,6 +347,55 @@ export function DeckEditorView({
           {errorMsg}
         </div>
       )}
+      {importWarnings.length > 0 && (
+        <div className="alert alert-err stack-xs" role="alert">
+          <div className="section-head">
+            <strong>Lưu ý khi nhập tệp ({importWarnings.length} mục cần rà soát):</strong>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setImportWarnings([])}
+            >
+              Đã xem
+            </button>
+          </div>
+          <ul>
+            {importWarnings.slice(0, 12).map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+            {importWarnings.length > 12 && (
+              <li>...và {importWarnings.length - 12} lưu ý khác.</li>
+            )}
+          </ul>
+        </div>
+      )}
+      {answerKeyIssues.length > 0 && (
+        <div className="alert alert-err stack-xs" role="alert">
+          <strong>
+            Có {answerKeyIssues.length} câu cần rà lại đáp án đúng trước khi mở phòng Live:
+          </strong>
+          <ul>
+            {answerKeyIssues.slice(0, 8).map((issue) => (
+              <li key={issue.index}>
+                {issue.message}{' '}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setTab('visual');
+                    setActiveIdx(issue.index);
+                  }}
+                >
+                  Đi tới Câu {issue.index + 1}
+                </button>
+              </li>
+            ))}
+            {answerKeyIssues.length > 8 && (
+              <li>...và {answerKeyIssues.length - 8} câu khác.</li>
+            )}
+          </ul>
+        </div>
+      )}
 
       {/* Editor Mode Tabs */}
       <div className="tab-bar" role="tablist" aria-label="Cách soạn và nạp câu hỏi">
@@ -389,10 +446,13 @@ export function DeckEditorView({
                 <button
                   key={q.id}
                   type="button"
-                  className={`q-thumb ${idx === activeIdx ? 'active' : ''}`}
+                  className={`q-thumb ${idx === activeIdx ? 'active' : ''} ${issueIndexSet.has(idx) ? 'has-issue' : ''}`}
                   onClick={() => setActiveIdx(idx)}
                 >
-                  <span className="q-thumb-num">Câu {idx + 1}</span>
+                  <span className="q-thumb-num">
+                    Câu {idx + 1}
+                    {issueIndexSet.has(idx) ? ' ⚠' : ''}
+                  </span>
                   <span className="q-thumb-type">{q.type}</span>
                   <span className="q-thumb-text">{q.question.trim() || '(Chưa nhập nội dung)'}</span>
                 </button>
@@ -601,6 +661,16 @@ export function DeckEditorView({
                             type={activeQ.type === 'ABCD' ? 'radio' : 'checkbox'}
                             name={`right_${activeQ.id}`}
                             checked={ans.right}
+                            onClick={() => {
+                              if (activeQ.type !== 'ABCD') return;
+                              const list = activeQ.answers as ABCDAnswer[];
+                              const multiRight = list.filter((it) => it.right === true).length > 1;
+                              if (multiRight && ans.right) {
+                                updateQuestion(activeIdx, {
+                                  answers: list.map((it, i) => ({ ...it, right: i === aIdx })),
+                                });
+                              }
+                            }}
                             onChange={(e) => {
                               const copy = (activeQ.answers as ABCDAnswer[]).map((it, i) =>
                                 activeQ.type === 'ABCD'

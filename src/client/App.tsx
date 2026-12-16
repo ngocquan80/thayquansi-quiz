@@ -25,7 +25,13 @@ import { PlayerLiveView } from './views/PlayerLiveView';
 
 type RouteState =
   | { screen: 'home' }
-  | { screen: 'editor'; deck: QuizDeck; tab: 'visual' | 'paste' | 'excel' | 'export' }
+  | {
+      screen: 'editor';
+      deck: QuizDeck;
+      tab: 'visual' | 'paste' | 'excel' | 'export';
+      importNotice?: string;
+      importWarnings?: string[];
+    }
   | { screen: 'host'; pin: string; hostToken: string }
   | { screen: 'player'; pin: string }
   | { screen: 'offline'; deck: QuizDeck; mode: 'projector' | 'practice' };
@@ -58,6 +64,7 @@ export function App() {
     robotsNoindex: true,
     maxPlayersPerRoom: 60,
     roomIdleTtlMinutes: 120,
+    roomMaxLifetimeMinutes: 240,
   });
   const [launchDeck, setLaunchDeck] = useState<QuizDeck | null>(null);
   const [importNotice, setImportNotice] = useState('');
@@ -135,10 +142,20 @@ export function App() {
         }
         await saveLocalDeck(decoded.deck);
         await refreshDecks();
+        const notice = `Đã nhập "${decoded.deck.title}" (${decoded.deck.questions.length} câu) từ tệp .cqa.`;
         const warnText =
-          decoded.warnings.length > 0 ? ` (${decoded.warnings.length} lưu ý: ${decoded.warnings[0]})` : '';
-        setImportNotice(`Đã nhập "${decoded.deck.title}" (${decoded.deck.questions.length} câu).${warnText}`);
-        navigate({ screen: 'editor', deck: decoded.deck, tab: 'visual' }, '/soan');
+          decoded.warnings.length > 0 ? ` (${decoded.warnings.length} lưu ý cần rà soát)` : '';
+        setImportNotice(`${notice}${warnText}`);
+        navigate(
+          {
+            screen: 'editor',
+            deck: decoded.deck,
+            tab: 'visual',
+            importNotice: notice,
+            importWarnings: decoded.warnings,
+          },
+          '/soan',
+        );
       } else if (nameLower.endsWith('.xlsx')) {
         const res = await importExcelQuestions(file);
         if (res.questions.length === 0) {
@@ -148,10 +165,20 @@ export function App() {
         base.questions = res.questions;
         await saveLocalDeck(base);
         await refreshDecks();
+        const notice = `Đã nhập ${res.questions.length} câu từ Excel.`;
         setImportNotice(
-          `Đã nhập ${res.questions.length} câu từ Excel.${res.errors.length ? ` (${res.errors.length} dòng bỏ qua)` : ''}`,
+          `${notice}${res.errors.length ? ` (${res.errors.length} dòng bỏ qua)` : ''}`,
         );
-        navigate({ screen: 'editor', deck: base, tab: 'visual' }, '/soan');
+        navigate(
+          {
+            screen: 'editor',
+            deck: base,
+            tab: 'visual',
+            importNotice: notice,
+            importWarnings: res.errors,
+          },
+          '/soan',
+        );
       } else if (nameLower.endsWith('.json')) {
         if (file.size > 15 * 1024 * 1024) {
           throw new Error('Tệp JSON vượt quá 15 MiB.');
@@ -168,10 +195,20 @@ export function App() {
         }
         await saveLocalDeck(sanitized.deck);
         await refreshDecks();
+        const notice = `Đã nhập "${sanitized.deck.title}" (${sanitized.deck.questions.length} câu) từ tệp JSON.`;
         const warnText =
-          sanitized.warnings.length > 0 ? ` (${sanitized.warnings.length} lưu ý: ${sanitized.warnings[0]})` : '';
-        setImportNotice(`Đã nhập "${sanitized.deck.title}" (${sanitized.deck.questions.length} câu).${warnText}`);
-        navigate({ screen: 'editor', deck: sanitized.deck, tab: 'visual' }, '/soan');
+          sanitized.warnings.length > 0 ? ` (${sanitized.warnings.length} lưu ý cần rà soát)` : '';
+        setImportNotice(`${notice}${warnText}`);
+        navigate(
+          {
+            screen: 'editor',
+            deck: sanitized.deck,
+            tab: 'visual',
+            importNotice: notice,
+            importWarnings: sanitized.warnings,
+          },
+          '/soan',
+        );
       } else {
         throw new Error('Chỉ hỗ trợ tệp .cqa (ClassQuiz), .xlsx (Excel) hoặc .json.');
       }
@@ -212,7 +249,7 @@ export function App() {
     <div className="app-shell">
       <div className="trust-bar">
         <div className="container trust-bar-inner">
-          <span>Miễn phí 0đ · Không tài khoản · Phòng Live tự xóa sau tối đa 2 giờ</span>
+          <span>Miễn phí 0đ · Không tài khoản · Tự xóa khi đóng phòng (hoặc sau 2 giờ không hoạt động, tối đa 4 giờ)</span>
           <a href="https://thayquansi.id.vn" rel="noopener noreferrer" className="trust-link">
             ← Về thayquansi.id.vn
           </a>
@@ -291,8 +328,11 @@ export function App() {
           />
         ) : (
           <DeckEditorView
+            key={route.deck.id}
             initialDeck={route.deck}
             initialTab={route.tab}
+            initialImportNotice={route.importNotice}
+            initialWarnings={route.importWarnings}
             onSave={handleSaveDeck}
             onBack={() => navigate({ screen: 'home' }, '/')}
             onLaunchLive={(deck) => setLaunchDeck(deck)}

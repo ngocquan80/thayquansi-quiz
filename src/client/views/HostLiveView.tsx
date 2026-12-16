@@ -14,7 +14,7 @@ import {
 } from '../../shared/types';
 import { MathText } from '../components/MathText';
 import { QrCodeSvg } from '../components/QrCodeSvg';
-import { buildRoomWsUrl } from '../lib/api';
+import { buildRoomWsUrl, closeLiveRoom, type ApiError } from '../lib/api';
 import { isSoundMuted, setSoundMuted, soundFx } from '../lib/audio';
 import { exportResultsToExcel } from '../lib/excel';
 import { triggerFileDownload } from '../lib/offline-html';
@@ -30,6 +30,8 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
   const [state, setState] = useState<RoomSnapshotForHost | null>(null);
   const [connStatus, setConnStatus] = useState<'connecting' | 'open' | 'reconnecting' | 'closed'>('connecting');
   const [notice, setNotice] = useState('');
+  const [closeErr, setCloseErr] = useState('');
+  const [closing, setClosing] = useState(false);
   const [closedReason, setClosedReason] = useState('');
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -180,17 +182,41 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
     sendCmd({ type: 'request_export' });
   };
 
-  const handleCloseAndWipe = () => {
+  const handleCloseAndWipe = async () => {
+    if (closing) return;
     if (
-      window.confirm(
+      !window.confirm(
         'Đóng phòng và XÓA SẠCH toàn bộ dữ liệu phiên chơi ngay bây giờ?\n(Nếu cần giữ bảng điểm, hãy bấm Tải Excel trước khi đóng!)',
       )
     ) {
+      return;
+    }
+    setClosing(true);
+    setCloseErr('');
+    try {
+      const res = await closeLiveRoom(pin, hostToken);
       closedByUserRef.current = true;
-      sendCmd({ type: 'close_room' });
       clearHostSession(pin);
-      setClosedReason('Đã đóng phòng và xóa trắng 100% dữ liệu tạm trên máy chủ.');
+      try {
+        wsRef.current?.close(1000, 'Host closed room');
+      } catch {
+        // ignore
+      }
+      setClosedReason(
+        res.alreadyClosed
+          ? 'Phòng đã đóng và dữ liệu tạm trên máy chủ đã được xóa sạch.'
+          : 'Đã đóng phòng và xóa trắng 100% dữ liệu tạm trên máy chủ.',
+      );
       setConnStatus('closed');
+    } catch (err) {
+      const apiErr = err as Partial<ApiError>;
+      const detail =
+        apiErr.message ?? 'Không thể kết nối tới máy chủ (mạng đang gián đoạn).';
+      setCloseErr(
+        `Chưa xác nhận được máy chủ đã xóa phòng (${detail}) Phiên điều khiển vẫn được giữ nguyên — vui lòng bấm "Đóng & xóa phòng" lại khi mạng ổn định. Nếu không đóng thủ công, phòng sẽ tự hủy sau 2 giờ không hoạt động (tối đa 4 giờ từ lúc mở).`,
+      );
+    } finally {
+      setClosing(false);
     }
   };
 
@@ -263,13 +289,40 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
           <button type="button" className="btn btn-ghost btn-sm" onClick={toggleFullscreen}>
             ⛶ Toàn màn hình
           </button>
-          <button type="button" className="btn btn-danger btn-sm" onClick={handleCloseAndWipe}>
-            Đóng &amp; xóa phòng
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            disabled={closing}
+            onClick={() => void handleCloseAndWipe()}
+          >
+            {closing ? 'Đang xóa phòng...' : 'Đóng & xóa phòng'}
           </button>
         </div>
       </header>
 
       <main className="arena-main">
+        {closeErr && (
+          <div className="alert alert-err arena-alert stack-xs" role="alert">
+            <span>{closeErr}</span>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={closing}
+                onClick={() => void handleCloseAndWipe()}
+              >
+                {closing ? 'Đang thử lại...' : 'Thử đóng & xóa lại'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setCloseErr('')}
+              >
+                Ẩn thông báo
+              </button>
+            </div>
+          </div>
+        )}
         {notice && (
           <div className="alert alert-info arena-alert" role="status">
             {notice}
@@ -297,7 +350,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
                 </button>
               </div>
               <p className="hint-small center-text">
-                Tự hủy sạch dữ liệu khi giáo viên bấm đóng phòng hoặc sau 2 giờ không hoạt động.
+                Tự hủy sạch dữ liệu khi giáo viên bấm đóng phòng, hoặc sau 2 giờ không hoạt động (tối đa 4 giờ từ lúc mở).
               </p>
             </section>
 
@@ -589,8 +642,13 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
                 <button type="button" className="btn btn-secondary btn-lg" onClick={() => requestExport('csv')}>
                   ⬇ Tải bảng điểm CSV
                 </button>
-                <button type="button" className="btn btn-danger btn-lg" onClick={handleCloseAndWipe}>
-                  Đóng &amp; xóa sạch phòng
+                <button
+                  type="button"
+                  className="btn btn-danger btn-lg"
+                  disabled={closing}
+                  onClick={() => void handleCloseAndWipe()}
+                >
+                  {closing ? 'Đang xóa phòng...' : 'Đóng & xóa sạch phòng'}
                 </button>
               </div>
 

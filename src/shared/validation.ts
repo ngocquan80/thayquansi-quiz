@@ -89,30 +89,57 @@ export function validateQuizDeckForLive(
 
     let answers: QuizQuestion['answers'];
     if (qType === 'ABCD' || qType === 'CHECK') {
-      const list: ABCDAnswer[] = q.answers
+      const candidateItems = q.answers
         .slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)
-        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-        .map((a) => ({
-          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
-          right: Boolean(a.right),
-        }))
-        .filter((a) => a.answer.length > 0);
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)));
+      const list: ABCDAnswer[] = [];
+      for (const a of candidateItems) {
+        const answerText = String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH);
+        if (!answerText) continue;
+        if (a.right !== undefined && typeof a.right !== 'boolean') {
+          return {
+            ok: false,
+            message: `Câu ${i + 1} có giá trị đánh dấu đáp án đúng không hợp lệ (chỉ chấp nhận true/false).`,
+          };
+        }
+        list.push({
+          answer: answerText,
+          right: a.right === true,
+        });
+      }
       if (list.length < LIMITS.MIN_OPTIONS_CHOICE) {
         return { ok: false, message: `Câu ${i + 1} cần ít nhất 2 lựa chọn.` };
       }
-      if (!list.some((a) => a.right)) {
+      const rightCount = list.filter((a) => a.right).length;
+      if (rightCount === 0) {
         return { ok: false, message: `Câu ${i + 1} chưa chọn đáp án đúng.` };
+      }
+      if (qType === 'ABCD' && rightCount > 1) {
+        return {
+          ok: false,
+          message: `Câu ${i + 1} (Trắc nghiệm 1 đáp án) đang có ${rightCount} đáp án đúng. Vui lòng giữ đúng 1 đáp án hoặc đổi sang dạng Chọn nhiều (CHECK).`,
+        };
       }
       answers = list;
     } else if (qType === 'TEXT') {
-      const list: TextAnswer[] = q.answers
+      const candidateItems = q.answers
         .slice(0, 12)
-        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-        .map((a) => ({
-          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
-          case_sensitive: Boolean(a.case_sensitive),
-        }))
-        .filter((a) => a.answer.length > 0);
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)));
+      const list: TextAnswer[] = [];
+      for (const a of candidateItems) {
+        const answerText = String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH);
+        if (!answerText) continue;
+        if (a.case_sensitive !== undefined && typeof a.case_sensitive !== 'boolean') {
+          return {
+            ok: false,
+            message: `Câu ${i + 1} (Trả lời ngắn) có tùy chọn phân biệt HOA/thường không hợp lệ.`,
+          };
+        }
+        list.push({
+          answer: answerText,
+          case_sensitive: a.case_sensitive === true,
+        });
+      }
       if (list.length < 1) {
         return { ok: false, message: `Câu ${i + 1} (Trả lời ngắn) cần ít nhất 1 đáp án đúng.` };
       }
@@ -253,35 +280,63 @@ export function sanitizeImportedJsonDeck(
 
     let answers: QuizQuestion['answers'];
     if (qType === 'ABCD' || qType === 'CHECK') {
-      const list: ABCDAnswer[] = q.answers
-        .slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)
-        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
-        .map((a) => ({
-          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
-          right: Boolean(a.right),
-        }))
-        .filter((a) => a.answer.length > 0);
+      let hadInvalidRightType = false;
+      const list: ABCDAnswer[] = [];
+      for (const rawAns of q.answers.slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)) {
+        if (!rawAns || typeof rawAns !== 'object' || Array.isArray(rawAns)) continue;
+        const a = rawAns as Record<string, unknown>;
+        const answerText = String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH);
+        if (!answerText) continue;
+        if (a.right !== undefined && typeof a.right !== 'boolean') {
+          hadInvalidRightType = true;
+        }
+        list.push({
+          answer: answerText,
+          right: a.right === true,
+        });
+      }
       if (list.length < LIMITS.MIN_OPTIONS_CHOICE) {
         warnings.push(`Bỏ qua câu ${i + 1}: cần ít nhất 2 lựa chọn.`);
         continue;
       }
-      if (!list.some((a) => a.right)) {
-        list[0]!.right = true;
-        warnings.push(`Câu ${i + 1} chưa đánh dấu đáp án đúng, tạm chọn phương án A.`);
+      if (hadInvalidRightType) {
+        warnings.push(
+          `Câu ${i + 1}: có giá trị "right" không phải kiểu true/false — đã đặt về sai để thầy/cô kiểm tra lại.`,
+        );
+      }
+      const rightCount = list.filter((a) => a.right).length;
+      if (rightCount === 0) {
+        warnings.push(
+          `Câu ${i + 1}: chưa đánh dấu đáp án đúng — vui lòng chọn lại trong Trình soạn trước khi mở phòng Live.`,
+        );
+      } else if (qType === 'ABCD' && rightCount > 1) {
+        warnings.push(
+          `Câu ${i + 1} (ABCD): đang có ${rightCount} đáp án đúng — vui lòng chỉ giữ 1 đáp án đúng hoặc đổi sang dạng CHECK.`,
+        );
       }
       answers = list;
     } else if (qType === 'TEXT') {
-      const list: TextAnswer[] = q.answers
-        .slice(0, 12)
-        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object' && !Array.isArray(a)))
-        .map((a) => ({
-          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
-          case_sensitive: Boolean(a.case_sensitive),
-        }))
-        .filter((a) => a.answer.length > 0);
+      let hadInvalidCaseType = false;
+      const list: TextAnswer[] = [];
+      for (const rawAns of q.answers.slice(0, 12)) {
+        if (!rawAns || typeof rawAns !== 'object' || Array.isArray(rawAns)) continue;
+        const a = rawAns as Record<string, unknown>;
+        const answerText = String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH);
+        if (!answerText) continue;
+        if (a.case_sensitive !== undefined && typeof a.case_sensitive !== 'boolean') {
+          hadInvalidCaseType = true;
+        }
+        list.push({
+          answer: answerText,
+          case_sensitive: a.case_sensitive === true,
+        });
+      }
       if (list.length < 1) {
         warnings.push(`Bỏ qua câu ${i + 1}: thiếu đáp án trả lời ngắn.`);
         continue;
+      }
+      if (hadInvalidCaseType) {
+        warnings.push(`Câu ${i + 1} (Trả lời ngắn): trường phân biệt HOA/thường không hợp lệ, đã đặt về không phân biệt.`);
       }
       answers = list;
     } else if (qType === 'VOTING') {
@@ -376,6 +431,45 @@ export function sanitizeImportedJsonDeck(
     },
     warnings,
   };
+}
+
+export interface DeckAnswerKeyIssue {
+  index: number;
+  message: string;
+}
+
+/**
+ * Inspects a deck in the editor for missing or conflicting answer keys
+ * so teachers receive immediate visual guidance before launching a Live room.
+ */
+export function findDeckAnswerKeyIssues(questions: readonly QuizQuestion[]): DeckAnswerKeyIssue[] {
+  const issues: DeckAnswerKeyIssue[] = [];
+  questions.forEach((q, idx) => {
+    if (q.type === 'ABCD' || q.type === 'CHECK') {
+      const opts = (q.answers as ABCDAnswer[]).filter((a) => a.answer.trim().length > 0);
+      const rightCount = opts.filter((a) => a.right === true).length;
+      if (rightCount === 0) {
+        issues.push({
+          index: idx,
+          message: `Câu ${idx + 1} (${q.type}): chưa chọn đáp án đúng.`,
+        });
+      } else if (q.type === 'ABCD' && rightCount > 1) {
+        issues.push({
+          index: idx,
+          message: `Câu ${idx + 1} (ABCD): có ${rightCount} đáp án đúng — chỉ giữ 1 đáp án hoặc đổi sang CHECK.`,
+        });
+      }
+    } else if (q.type === 'TEXT') {
+      const opts = (q.answers as TextAnswer[]).filter((a) => a.answer.trim().length > 0);
+      if (opts.length === 0) {
+        issues.push({
+          index: idx,
+          message: `Câu ${idx + 1} (TEXT): chưa nhập đáp án đúng được chấp nhận.`,
+        });
+      }
+    }
+  });
+  return issues;
 }
 
 export function createEmptyDeck(title = 'Bộ đề mới'): QuizDeck {

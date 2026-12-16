@@ -9,12 +9,14 @@ import {
   type RoomStorageAdapter,
   type StoredAnswer,
   type StoredPlayer,
+  type StoredQuestionMedia,
   type StoredRoomMeta,
 } from '../src/worker/room-engine';
 
 class MemoryRoomStore implements RoomStorageAdapter {
   meta: StoredRoomMeta | null = null;
   questions: QuizQuestion[] = [];
+  media = new Map<number, StoredQuestionMedia>();
   players = new Map<string, StoredPlayer>();
   answers = new Map<string, StoredAnswer>();
   alarmAt: number | null = null;
@@ -25,11 +27,24 @@ class MemoryRoomStore implements RoomStorageAdapter {
   saveMeta(meta: StoredRoomMeta) {
     this.meta = structuredClone(meta);
   }
-  setQuestions(qs: QuizQuestion[]) {
+  setQuestions(qs: QuizQuestion[], media?: Map<number, StoredQuestionMedia>) {
     this.questions = structuredClone(qs);
+    this.media.clear();
+    if (media) {
+      for (const [k, v] of media) {
+        this.media.set(k, { mime: v.mime, bytes: new Uint8Array(v.bytes) });
+      }
+    }
   }
   getQuestion(index: number) {
     return this.questions[index] ? structuredClone(this.questions[index]!) : null;
+  }
+  hasQuestionMedia(index: number) {
+    return this.media.has(index);
+  }
+  getQuestionMedia(index: number) {
+    const m = this.media.get(index);
+    return m ? { mime: m.mime, bytes: new Uint8Array(m.bytes) } : null;
   }
   getQuestionCount() {
     return this.questions.length;
@@ -60,6 +75,13 @@ class MemoryRoomStore implements RoomStorageAdapter {
     this.answers.set(key, structuredClone(a));
     return true;
   }
+  countAnswersForQuestion(questionIndex: number) {
+    let c = 0;
+    for (const a of this.answers.values()) {
+      if (a.questionIndex === questionIndex) c++;
+    }
+    return c;
+  }
   getAnswersForQuestion(questionIndex: number) {
     return Array.from(this.answers.values()).filter((a) => a.questionIndex === questionIndex);
   }
@@ -69,9 +91,13 @@ class MemoryRoomStore implements RoomStorageAdapter {
   getAllAnswers() {
     return Array.from(this.answers.values());
   }
+  runInTransaction<T>(fn: () => T): T {
+    return fn();
+  }
   async wipeAll() {
     this.meta = null;
     this.questions = [];
+    this.media.clear();
     this.players.clear();
     this.answers.clear();
     this.alarmAt = null;

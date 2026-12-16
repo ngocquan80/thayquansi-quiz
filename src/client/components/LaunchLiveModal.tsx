@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Nguyen Ngoc Quan (thayquansi.id.vn)
 // SPDX-License-Identifier: MPL-2.0
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   DEFAULT_ROOM_SETTINGS,
   type AppPublicConfig,
   type QuizDeck,
   type RoomSettings,
 } from '../../shared/types';
+import { validateQuizDeckForLive } from '../../shared/validation';
 import { TurnstileBox } from './TurnstileBox';
 import { createLiveRoom, type ApiError } from '../lib/api';
 
@@ -28,14 +29,32 @@ export function LaunchLiveModal({
 }: LaunchLiveModalProps) {
   const [settings, setSettings] = useState<RoomSettings>({ ...DEFAULT_ROOM_SETTINGS });
   const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetCount, setTurnstileResetCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>('');
   const [showOfflineFallback, setShowOfflineFallback] = useState(false);
 
+  const deckValidation = useMemo(
+    () =>
+      validateQuizDeckForLive({
+        title: deck.title,
+        questions: deck.questions,
+        settings,
+      }),
+    [deck, settings],
+  );
+
   const needsToken = config.turnstileRequired;
-  const canSubmit = !busy && (!needsToken || (Boolean(config.turnstileSiteKey) && Boolean(turnstileToken)));
+  const canSubmit =
+    !busy &&
+    deckValidation.ok &&
+    (!needsToken || (Boolean(config.turnstileSiteKey) && Boolean(turnstileToken)));
 
   const handleLaunch = async () => {
+    if (!deckValidation.ok) {
+      setError(deckValidation.message);
+      return;
+    }
     setBusy(true);
     setError('');
     setShowOfflineFallback(false);
@@ -46,6 +65,11 @@ export function LaunchLiveModal({
       const apiErr = e as Partial<ApiError>;
       setError(apiErr.message ?? 'Không thể kết nối máy chủ. Thầy/cô có thể chuyển sang Chiếu lớp ngoại tuyến.');
       setShowOfflineFallback(true);
+      // Turnstile tokens are strictly single-use: always reset after any failed submission
+      if (needsToken) {
+        setTurnstileToken('');
+        setTurnstileResetCount((n) => n + 1);
+      }
     } finally {
       setBusy(false);
     }
@@ -63,8 +87,9 @@ export function LaunchLiveModal({
 
         <p className="muted">
           Bộ đề: <strong>{deck.title}</strong> ({deck.questions.length} câu) · Tối đa{' '}
-          <strong>{config.maxPlayersPerRoom} học sinh</strong> · Tự xóa sạch sau khi đóng hoặc{' '}
-          <strong>{Math.round(config.roomIdleTtlMinutes / 60)} giờ</strong> không hoạt động.
+          <strong>{config.maxPlayersPerRoom} học sinh</strong> · Tự xóa sạch khi đóng phòng hoặc sau{' '}
+          <strong>{Math.round(config.roomIdleTtlMinutes / 60)} giờ</strong> không hoạt động (tối đa{' '}
+          <strong>{Math.round((config.roomMaxLifetimeMinutes ?? 240) / 60)} giờ</strong> từ lúc mở).
         </p>
 
         <div className="stack-xs">
@@ -110,8 +135,16 @@ export function LaunchLiveModal({
           </label>
         </div>
 
-        {needsToken ? (
-          <TurnstileBox siteKey={config.turnstileSiteKey} onToken={setTurnstileToken} />
+        {!deckValidation.ok ? (
+          <div className="alert alert-err" role="alert">
+            <strong>Bộ đề chưa đủ điều kiện mở phòng Live:</strong> {deckValidation.message}
+          </div>
+        ) : needsToken ? (
+          <TurnstileBox
+            siteKey={config.turnstileSiteKey}
+            onToken={setTurnstileToken}
+            resetTrigger={turnstileResetCount}
+          />
         ) : (
           <p className="hint-ok">Đang chạy chế độ thử nghiệm cục bộ (bỏ qua Turnstile trên localhost).</p>
         )}

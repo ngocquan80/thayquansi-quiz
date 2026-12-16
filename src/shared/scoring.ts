@@ -146,7 +146,7 @@ export function gradeAnswer(
       return { isCorrect: false, points: 0, answerDisplay: '(Không hợp lệ)' };
     }
     const chosen = opts[submission.choice]!;
-    const isCorrect = Boolean(chosen.right);
+    const isCorrect = chosen.right === true;
     const points = isCorrect
       ? computeSpeedPoints(BASE_QUESTION_POINTS, elapsedMs, timeLimitSec, settings.speedScoring, mult)
       : 0;
@@ -168,7 +168,7 @@ export function gradeAnswer(
 
     const correctSet = new Set<number>();
     opts.forEach((o, i) => {
-      if (o.right) correctSet.add(i);
+      if (o.right === true) correctSet.add(i);
     });
 
     const display =
@@ -215,8 +215,8 @@ export function gradeAnswer(
     const raw = submission.text.trim().slice(0, 160);
     const matched = accepted.some(
       (a) =>
-        normalizeTextAnswer(raw, a.case_sensitive) ===
-        normalizeTextAnswer(a.answer, a.case_sensitive),
+        normalizeTextAnswer(raw, a.case_sensitive === true) ===
+        normalizeTextAnswer(a.answer, a.case_sensitive === true),
     );
     return {
       isCorrect: matched,

@@ -18,6 +18,7 @@ import {
   type RoomStorageAdapter,
   type StoredAnswer,
   type StoredPlayer,
+  type StoredQuestionMedia,
   type StoredRoomMeta,
 } from './room-engine';
 import { buildSecurityHeaders, logEvent } from './security';
@@ -33,9 +34,12 @@ type AuthFrame =
   | { type: 'auth'; role: 'player'; playerId: string; token: string };
 
 class SqliteRoomStore implements RoomStorageAdapter {
+  private schemaReady = false;
+
   constructor(private readonly ctx: DurableObjectState) {}
 
   ensureSchema(): void {
+    if (this.schemaReady) return;
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS room_meta (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -53,13 +57,19 @@ class SqliteRoomStore implements RoomStorageAdapter {
         last_activity_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
         order_tokens_json TEXT,
-        scored_question_index INTEGER NOT NULL DEFAULT -1
+        scored_question_index INTEGER NOT NULL DEFAULT -1,
+        media_nonce TEXT NOT NULL DEFAULT ''
       );
       CREATE TABLE IF NOT EXISTS room_questions (
         idx INTEGER PRIMARY KEY,
         q_type TEXT NOT NULL,
         question_text TEXT NOT NULL,
         payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS room_question_media (
+        idx INTEGER PRIMARY KEY,
+        mime TEXT NOT NULL,
+        bytes BLOB NOT NULL
       );
       CREATE TABLE IF NOT EXISTS room_players (
         id TEXT PRIMARY KEY,
@@ -85,17 +95,37 @@ class SqliteRoomStore implements RoomStorageAdapter {
         submitted_at INTEGER NOT NULL,
         PRIMARY KEY (player_id, question_index)
       );
+      CREATE INDEX IF NOT EXISTS idx_answers_q ON room_answers(question_index);
     `);
+
+    // Rolling-deploy compatibility for pre-existing live rooms lacking media_nonce
+    const cols = this.ctx.storage.sql
+      .exec<{ name: string }>('PRAGMA table_info(room_meta)')
+      .toArray();
+    if (!cols.some((c) => c.name === 'media_nonce')) {
+      this.ctx.storage.sql.exec("ALTER TABLE room_meta ADD COLUMN media_nonce TEXT NOT NULL DEFAULT ''");
+    }
+    this.schemaReady = true;
   }
 
-  private hasMetaTable(): boolean {
+  private hasTable(tableName: string): boolean {
     if (this.ctx.storage.sql.databaseSize === 0) return false;
     const rows = this.ctx.storage.sql
       .exec<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'room_meta'",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        tableName,
       )
       .toArray();
     return rows.length > 0;
+  }
+
+  private hasMetaTable(): boolean {
+    return this.hasTable('room_meta');
+  }
+
+  runInTransaction<T>(fn: () => T): T {
+    this.ensureSchema();
+    return this.ctx.storage.transactionSync(fn);
   }
 
   getMeta(): StoredRoomMeta | null {
@@ -118,6 +148,7 @@ class SqliteRoomStore implements RoomStorageAdapter {
         expires_at: number;
         order_tokens_json: string | null;
         scored_question_index: number;
+        media_nonce?: string;
       }>('SELECT * FROM room_meta WHERE id = 1')
       .toArray();
     const r = rows[0];
@@ -138,6 +169,7 @@ class SqliteRoomStore implements RoomStorageAdapter {
       expiresAt: r.expires_at,
       orderTokensJson: r.order_tokens_json,
       scoredQuestionIndex: typeof r.scored_question_index === 'number' ? r.scored_question_index : -1,
+      mediaNonce: typeof r.media_nonce === 'string' ? r.media_nonce : '',
     };
   }
 
@@ -147,8 +179,8 @@ class SqliteRoomStore implements RoomStorageAdapter {
       `INSERT INTO room_meta (
         id, pin, title, host_token_hash, settings_json, phase, locked,
         question_index, question_started_at, question_ends_at, paused_remaining_ms,
-        created_at, last_activity_at, expires_at, order_tokens_json, scored_question_index
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        created_at, last_activity_at, expires_at, order_tokens_json, scored_question_index, media_nonce
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         pin = excluded.pin,
         title = excluded.title,
@@ -164,7 +196,8 @@ class SqliteRoomStore implements RoomStorageAdapter {
         last_activity_at = excluded.last_activity_at,
         expires_at = excluded.expires_at,
         order_tokens_json = excluded.order_tokens_json,
-        scored_question_index = excluded.scored_question_index`,
+        scored_question_index = excluded.scored_question_index,
+        media_nonce = excluded.media_nonce`,
       meta.pin,
       meta.title,
       meta.hostTokenHash,
@@ -180,12 +213,14 @@ class SqliteRoomStore implements RoomStorageAdapter {
       meta.expiresAt,
       meta.orderTokensJson,
       meta.scoredQuestionIndex,
+      meta.mediaNonce,
     );
   }
 
-  setQuestions(questions: QuizQuestion[]): void {
+  setQuestions(questions: QuizQuestion[], media?: Map<number, StoredQuestionMedia>): void {
     this.ensureSchema();
     this.ctx.storage.sql.exec('DELETE FROM room_questions');
+    this.ctx.storage.sql.exec('DELETE FROM room_question_media');
     questions.forEach((q, idx) => {
       this.ctx.storage.sql.exec(
         'INSERT INTO room_questions (idx, q_type, question_text, payload_json) VALUES (?, ?, ?, ?)',
@@ -194,6 +229,15 @@ class SqliteRoomStore implements RoomStorageAdapter {
         q.question,
         JSON.stringify(q),
       );
+      const item = media?.get(idx);
+      if (item) {
+        this.ctx.storage.sql.exec(
+          'INSERT INTO room_question_media (idx, mime, bytes) VALUES (?, ?, ?)',
+          idx,
+          item.mime,
+          item.bytes,
+        );
+      }
     });
   }
 
@@ -203,6 +247,27 @@ class SqliteRoomStore implements RoomStorageAdapter {
       .toArray();
     const row = rows[0];
     return row ? (JSON.parse(row.payload_json) as QuizQuestion) : null;
+  }
+
+  hasQuestionMedia(index: number): boolean {
+    if (!this.hasTable('room_question_media')) return false;
+    const rows = this.ctx.storage.sql
+      .exec<{ idx: number }>('SELECT idx FROM room_question_media WHERE idx = ?', index)
+      .toArray();
+    return rows.length > 0;
+  }
+
+  getQuestionMedia(index: number): StoredQuestionMedia | null {
+    if (!this.hasTable('room_question_media')) return null;
+    const rows = this.ctx.storage.sql
+      .exec<{ mime: string; bytes: ArrayBuffer }>(
+        'SELECT mime, bytes FROM room_question_media WHERE idx = ?',
+        index,
+      )
+      .toArray();
+    const row = rows[0];
+    if (!row) return null;
+    return { mime: row.mime, bytes: new Uint8Array(row.bytes) };
   }
 
   getQuestionCount(): number {
@@ -340,6 +405,16 @@ class SqliteRoomStore implements RoomStorageAdapter {
     return cursor.rowsWritten > 0;
   }
 
+  countAnswersForQuestion(questionIndex: number): number {
+    const row = this.ctx.storage.sql
+      .exec<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM room_answers WHERE question_index = ?',
+        questionIndex,
+      )
+      .one();
+    return Number(row.cnt);
+  }
+
   getAnswersForQuestion(questionIndex: number): StoredAnswer[] {
     return this.ctx.storage.sql
       .exec<{
@@ -422,6 +497,7 @@ class SqliteRoomStore implements RoomStorageAdapter {
   }
 
   async wipeAll(): Promise<void> {
+    this.schemaReady = false;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
@@ -474,6 +550,58 @@ export class QuizRoomDO extends DurableObject<Env> {
       this.broadcastHostState();
     }
     return res;
+  }
+
+  async getQuestionMedia(
+    questionIndex: number,
+    mediaKey: string,
+  ): Promise<{ ok: true; mime: string; bytes: Uint8Array } | { ok: false }> {
+    const media = this.engine.getActiveQuestionMedia(questionIndex, mediaKey);
+    if (!media) return { ok: false };
+    return { ok: true, mime: media.mime, bytes: media.bytes };
+  }
+
+  async closeAndWipe(
+    hostToken: string,
+  ): Promise<{ ok: true; alreadyClosed: boolean } | { ok: false; code: string; message: string }> {
+    const meta = this.store.getMeta();
+    if (!meta) {
+      return { ok: true, alreadyClosed: true };
+    }
+    if (meta.expiresAt <= Date.now()) {
+      this.wiped = true;
+      try {
+        await this.engine.wipeRoom();
+      } catch (err) {
+        this.wiped = false;
+        throw err;
+      }
+      this.closeAllSockets('Phòng chơi đã hết hạn và được xóa sạch dữ liệu.');
+      logEvent('room_auto_wiped', { reason: 'expired_on_close' });
+      return { ok: true, alreadyClosed: true };
+    }
+
+    const valid = await this.engine.verifyHostToken(hostToken);
+    if (!valid) {
+      return {
+        ok: false,
+        code: 'unauthorized',
+        message: 'Phiên điều khiển giáo viên không hợp lệ.',
+      };
+    }
+
+    // Set wiped BEFORE deleteAll() so webSocketClose never recreates SQLite tables,
+    // and await wipeRoom() BEFORE confirming closure to sockets and HTTP caller.
+    this.wiped = true;
+    try {
+      await this.engine.wipeRoom();
+    } catch (err) {
+      this.wiped = false;
+      throw err;
+    }
+    this.closeAllSockets('Giáo viên đã đóng phòng. Toàn bộ dữ liệu phiên chơi đã được xóa sạch.');
+    logEvent('room_closed_and_wiped', { reason: 'host_http_action' });
+    return { ok: true, alreadyClosed: false };
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -662,10 +790,15 @@ export class QuizRoomDO extends DurableObject<Env> {
     const now = Date.now();
     const meta = this.store.getMeta();
     if (!meta || meta.expiresAt <= now) {
-      // Close all sockets BEFORE deleteAll() so webSocketClose never recreates SQLite tables
+      // Guard webSocketClose via wiped flag, wipe storage FIRST, then notify/close sockets
       this.wiped = true;
+      try {
+        await this.engine.wipeRoom();
+      } catch (err) {
+        this.wiped = false;
+        throw err;
+      }
       this.closeAllSockets('Phòng chơi đã tự động xóa sạch dữ liệu sau thời gian không hoạt động.');
-      await this.engine.wipeRoom();
       logEvent('room_auto_wiped', { reason: 'idle_ttl' });
       return;
     }
@@ -748,10 +881,20 @@ export class QuizRoomDO extends DurableObject<Env> {
         return;
       }
       case 'close_room': {
-        // Close all sockets BEFORE deleteAll() so webSocketClose never recreates empty tables
+        // Set wiped flag first (guards webSocketClose), await wipeRoom() BEFORE notifying clients
         this.wiped = true;
+        try {
+          await this.engine.wipeRoom();
+        } catch {
+          this.wiped = false;
+          this.sendSafe(ws, {
+            type: 'error',
+            code: 'wipe_failed',
+            message: 'Chưa thể xóa dữ liệu phòng lúc này. Vui lòng thử lại.',
+          });
+          return;
+        }
         this.closeAllSockets('Giáo viên đã đóng phòng. Toàn bộ dữ liệu phiên chơi đã được xóa sạch.');
-        await this.engine.wipeRoom();
         logEvent('room_closed_and_wiped', { reason: 'host_action' });
         return;
       }
@@ -826,14 +969,22 @@ export class QuizRoomDO extends DurableObject<Env> {
   private broadcastAllStates(): void {
     const now = Date.now();
     const connected = this.getConnectedPlayerIds();
-    const hostSnap = this.engine.getHostSnapshot(connected);
+    const bundle = this.engine.buildBroadcastBundle(connected);
+    if (!bundle) return;
+
+    const hostFrame = JSON.stringify({
+      type: 'host_state',
+      state: bundle.hostSnapshot,
+      serverNow: now,
+    } satisfies ServerMessage);
+
     for (const s of this.ctx.getWebSockets()) {
       const att = s.deserializeAttachment() as SocketAttachment | null;
       if (!att?.authed) continue;
-      if (att.role === 'host' && hostSnap) {
-        this.sendSafe(s, { type: 'host_state', state: hostSnap, serverNow: now });
+      if (att.role === 'host') {
+        this.sendRawSafe(s, hostFrame);
       } else if (att.role === 'player' && att.playerId) {
-        const pSnap = this.engine.getPlayerSnapshot(att.playerId);
+        const pSnap = bundle.getPlayerSnapshot(att.playerId);
         if (pSnap) {
           this.sendSafe(s, { type: 'player_state', state: pSnap, serverNow: now });
         }
@@ -842,9 +993,9 @@ export class QuizRoomDO extends DurableObject<Env> {
   }
 
   private closeAllSockets(reason: string): void {
-    const msg: ServerMessage = { type: 'room_closed', reason };
+    const raw = JSON.stringify({ type: 'room_closed', reason } satisfies ServerMessage);
     for (const s of this.ctx.getWebSockets()) {
-      this.sendSafe(s, msg);
+      this.sendRawSafe(s, raw);
       try {
         s.close(1000, 'Room closed');
       } catch {
@@ -853,11 +1004,15 @@ export class QuizRoomDO extends DurableObject<Env> {
     }
   }
 
-  private sendSafe(ws: WebSocket, msg: ServerMessage): void {
+  private sendRawSafe(ws: WebSocket, raw: string): void {
     try {
-      ws.send(JSON.stringify(msg));
+      ws.send(raw);
     } catch {
       // socket already closing
     }
+  }
+
+  private sendSafe(ws: WebSocket, msg: ServerMessage): void {
+    this.sendRawSafe(ws, JSON.stringify(msg));
   }
 }

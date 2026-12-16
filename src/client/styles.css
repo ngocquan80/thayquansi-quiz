@@ -844,6 +844,15 @@ select:focus-visible {
   border-color: var(--ink);
 }
 
+.q-thumb.has-issue {
+  border-color: var(--err-line);
+  background: var(--err-bg);
+}
+
+.q-thumb.has-issue.active {
+  border-color: var(--err-fg);
+}
+
 .q-thumb-num {
   font-weight: 700;
   font-size: 0.85rem;
@@ -1693,6 +1702,12 @@ select:focus-visible {
   text-align: left;
   cursor: pointer;
   box-shadow: 0 3px 0 rgba(0, 0, 0, 0.22);
+}
+
+.player-tile:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 
 .result-banner {

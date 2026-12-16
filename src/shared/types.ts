@@ -278,4 +278,5 @@ export interface AppPublicConfig {
   robotsNoindex: boolean;
   maxPlayersPerRoom: number;
   roomIdleTtlMinutes: number;
+  roomMaxLifetimeMinutes?: number;
 }

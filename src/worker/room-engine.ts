@@ -4,6 +4,7 @@
 // Pure ephemeral Live Quiz room engine backed by a pluggable SQLite/in-memory store.
 // Used identically by QuizRoomDO (SQLite Durable Object) and Vitest 60-player load tests.
 
+import { parseDataImageUrl } from '../shared/cqa';
 import { validateDisplayName } from '../shared/profanity';
 import { gradeAnswer, sanitizeAnswerSubmission } from '../shared/scoring';
 import {
@@ -45,6 +46,13 @@ export interface StoredRoomMeta {
   orderTokensJson: string | null;
   // Highest questionIndex whose points/streak have been applied to room_players (prevents pre-reveal oracle)
   scoredQuestionIndex: number;
+  // Per-room opaque nonce gating /api/rooms/:pin/media/:qIdx?k=...
+  mediaNonce: string;
+}
+
+export interface StoredQuestionMedia {
+  mime: string;
+  bytes: Uint8Array;
 }
 
 export interface StoredPlayer {
@@ -75,8 +83,10 @@ export interface StoredAnswer {
 export interface RoomStorageAdapter {
   getMeta(): StoredRoomMeta | null;
   saveMeta(meta: StoredRoomMeta): void;
-  setQuestions(questions: QuizQuestion[]): void;
+  setQuestions(questions: QuizQuestion[], media?: Map<number, StoredQuestionMedia>): void;
   getQuestion(index: number): QuizQuestion | null;
+  hasQuestionMedia(index: number): boolean;
+  getQuestionMedia(index: number): StoredQuestionMedia | null;
   getQuestionCount(): number;
   getAllQuestionsMeta(): Array<{ index: number; type: QuizQuestion['type']; question: string }>;
   getPlayer(id: string): StoredPlayer | null;
@@ -84,11 +94,18 @@ export interface RoomStorageAdapter {
   countActivePlayers(): number;
   upsertPlayer(player: StoredPlayer): void;
   insertAnswerIfAbsent(answer: StoredAnswer): boolean;
+  countAnswersForQuestion(questionIndex: number): number;
   getAnswersForQuestion(questionIndex: number): StoredAnswer[];
   getPlayerAnswer(playerId: string, questionIndex: number): StoredAnswer | null;
   getAllAnswers(): StoredAnswer[];
+  runInTransaction?<T>(fn: () => T): T;
   wipeAll(): Promise<void>;
   scheduleAlarm(timestampMs: number): Promise<void>;
+}
+
+export interface BroadcastBundle {
+  hostSnapshot: RoomSnapshotForHost;
+  getPlayerSnapshot: (playerId: string) => RoomSnapshotForPlayer | null;
 }
 
 interface OrderMappingEntry {
@@ -104,6 +121,7 @@ function buildPublicQuestion(
   totalQuestions: number,
   showAnswersOnPhone: boolean,
   orderMapping: OrderMappingEntry[] | null,
+  imageUrl: string | null,
 ): PublicQuestion {
   const base: PublicQuestion = {
     questionIndex,
@@ -111,7 +129,7 @@ function buildPublicQuestion(
     type: q.type,
     question: q.question,
     timeLimitSec: Math.max(LIMITS.MIN_TIME_SEC, Number(q.time) || LIMITS.DEFAULT_TIME_SEC),
-    image: q.image ?? null,
+    image: imageUrl,
     showAnswersOnPhone,
   };
 
@@ -176,6 +194,18 @@ function parseOrderMapping(json: string | null): OrderMappingEntry[] | null {
 export class QuizRoomEngine {
   constructor(private readonly store: RoomStorageAdapter) {}
 
+  private runTx<T>(fn: () => T): T {
+    return this.store.runInTransaction ? this.store.runInTransaction(fn) : fn();
+  }
+
+  private resolveQuestionImageUrl(meta: StoredRoomMeta, hasMedia: boolean): string | null {
+    // Only expose media URL during active QUESTION phase; REVEAL never renders images.
+    if (meta.phase !== 'QUESTION' || meta.questionIndex < 0 || !hasMedia || !meta.mediaNonce) {
+      return null;
+    }
+    return `/api/rooms/${meta.pin}/media/${meta.questionIndex}?k=${meta.mediaNonce}`;
+  }
+
   async initRoom(params: {
     pin: string;
     title: string;
@@ -186,6 +216,19 @@ export class QuizRoomEngine {
     // Pre-compute async crypto BEFORE reading/mutating room state to avoid TOCTOU races
     const hostToken = randomTokenHex(32);
     const hostTokenHash = await sha256Hex(hostToken);
+    const mediaNonce = randomTokenHex(8);
+
+    // Extract raw binary media out of question JSON so WS frames and getQuestion() stay tiny
+    const mediaMap = new Map<number, StoredQuestionMedia>();
+    const strippedQuestions: QuizQuestion[] = params.questions.map((q, idx) => {
+      if (q.image) {
+        const parsed = parseDataImageUrl(q.image);
+        if (parsed) {
+          mediaMap.set(idx, { mime: parsed.mime, bytes: parsed.bytes });
+        }
+      }
+      return { ...q, image: null };
+    });
 
     const now = params.now ?? Date.now();
     const existing = this.store.getMeta();
@@ -203,26 +246,43 @@ export class QuizRoomEngine {
 
     const expiresAt = now + LIMITS.ROOM_IDLE_TTL_MS;
 
-    this.store.saveMeta({
-      pin: params.pin,
-      title: params.title,
-      hostTokenHash,
-      settings: params.settings,
-      phase: 'LOBBY',
-      locked: false,
-      questionIndex: -1,
-      questionStartedAt: null,
-      questionEndsAt: null,
-      pausedRemainingMs: null,
-      createdAt: now,
-      lastActivityAt: now,
-      expiresAt,
-      orderTokensJson: null,
-      scoredQuestionIndex: -1,
+    this.runTx(() => {
+      this.store.saveMeta({
+        pin: params.pin,
+        title: params.title,
+        hostTokenHash,
+        settings: params.settings,
+        phase: 'LOBBY',
+        locked: false,
+        questionIndex: -1,
+        questionStartedAt: null,
+        questionEndsAt: null,
+        pausedRemainingMs: null,
+        createdAt: now,
+        lastActivityAt: now,
+        expiresAt,
+        orderTokensJson: null,
+        scoredQuestionIndex: -1,
+        mediaNonce,
+      });
+      this.store.setQuestions(strippedQuestions, mediaMap);
     });
-    this.store.setQuestions(params.questions);
     await this.store.scheduleAlarm(expiresAt);
     return { ok: true, hostToken, expiresAt };
+  }
+
+  getActiveQuestionMedia(
+    questionIndex: number,
+    mediaKey: string,
+    now = Date.now(),
+  ): StoredQuestionMedia | null {
+    const meta = this.store.getMeta();
+    if (!meta || meta.expiresAt <= now) return null;
+    if (meta.phase !== 'QUESTION') return null;
+    if (!Number.isInteger(questionIndex) || questionIndex !== meta.questionIndex) return null;
+    if (!meta.mediaNonce || !mediaKey || mediaKey.length > 64) return null;
+    if (!timingSafeEqualStr(mediaKey, meta.mediaNonce)) return null;
+    return this.store.getQuestionMedia(questionIndex);
   }
 
   getPublicStatus(now = Date.now()) {
@@ -363,6 +423,8 @@ export class QuizRoomEngine {
   /**
    * Commits scores/streaks for the active question into room_players ONLY when leaving
    * QUESTION phase (eliminates pre-reveal answer oracle via reconnect/pause snapshots).
+   * MUST be called inside runTx() alongside saveMeta(meta) so player updates and
+   * meta.scoredQuestionIndex commit atomically.
    */
   private finalizeCurrentQuestion(meta: StoredRoomMeta): void {
     if (meta.questionIndex < 0 || meta.questionIndex <= meta.scoredQuestionIndex) {
@@ -401,18 +463,21 @@ export class QuizRoomEngine {
     const meta = this.store.getMeta();
     if (!meta) return { ok: false, message: 'Phòng không tồn tại.' };
 
-    if (meta.phase === 'QUESTION') {
-      this.finalizeCurrentQuestion(meta);
-    }
-
     const total = this.store.getQuestionCount();
     const nextIdx = meta.phase === 'LOBBY' ? 0 : meta.questionIndex + 1;
     if (nextIdx >= total) {
-      meta.phase = 'FINISHED';
-      meta.questionStartedAt = null;
-      meta.questionEndsAt = null;
-      meta.pausedRemainingMs = null;
-      await this.touch(meta, now);
+      this.runTx(() => {
+        if (meta.phase === 'QUESTION') {
+          this.finalizeCurrentQuestion(meta);
+        }
+        meta.phase = 'FINISHED';
+        meta.questionStartedAt = null;
+        meta.questionEndsAt = null;
+        meta.pausedRemainingMs = null;
+        this.applyTouchFields(meta, now);
+        this.store.saveMeta(meta);
+      });
+      await this.store.scheduleAlarm(meta.expiresAt);
       return { ok: true, phase: 'FINISHED' };
     }
 
@@ -422,24 +487,35 @@ export class QuizRoomEngine {
     const limitSec = Math.max(LIMITS.MIN_TIME_SEC, Number(q.time) || LIMITS.DEFAULT_TIME_SEC);
     const orderMapping = createOrderMapping(q);
 
-    meta.phase = 'QUESTION';
-    meta.questionIndex = nextIdx;
-    meta.questionStartedAt = now;
-    meta.questionEndsAt = now + limitSec * 1000;
-    meta.pausedRemainingMs = null;
-    meta.orderTokensJson = orderMapping ? JSON.stringify(orderMapping) : null;
-    await this.touch(meta, now);
+    this.runTx(() => {
+      if (meta.phase === 'QUESTION') {
+        this.finalizeCurrentQuestion(meta);
+      }
+      meta.phase = 'QUESTION';
+      meta.questionIndex = nextIdx;
+      meta.questionStartedAt = now;
+      meta.questionEndsAt = now + limitSec * 1000;
+      meta.pausedRemainingMs = null;
+      meta.orderTokensJson = orderMapping ? JSON.stringify(orderMapping) : null;
+      this.applyTouchFields(meta, now);
+      this.store.saveMeta(meta);
+    });
+    await this.store.scheduleAlarm(meta.expiresAt);
     return { ok: true, phase: 'QUESTION' };
   }
 
   async revealAnswer(now = Date.now()): Promise<boolean> {
     const meta = this.store.getMeta();
     if (!meta || meta.phase !== 'QUESTION') return false;
-    this.finalizeCurrentQuestion(meta);
-    meta.phase = 'REVEAL';
-    meta.pausedRemainingMs = null;
-    meta.questionEndsAt = now;
-    await this.touch(meta, now);
+    this.runTx(() => {
+      this.finalizeCurrentQuestion(meta);
+      meta.phase = 'REVEAL';
+      meta.pausedRemainingMs = null;
+      meta.questionEndsAt = now;
+      this.applyTouchFields(meta, now);
+      this.store.saveMeta(meta);
+    });
+    await this.store.scheduleAlarm(meta.expiresAt);
     return true;
   }
 
@@ -492,13 +568,17 @@ export class QuizRoomEngine {
   async finishGame(now = Date.now()): Promise<boolean> {
     const meta = this.store.getMeta();
     if (!meta) return false;
-    if (meta.phase === 'QUESTION') {
-      this.finalizeCurrentQuestion(meta);
-    }
-    meta.phase = 'FINISHED';
-    meta.pausedRemainingMs = null;
-    meta.questionEndsAt = null;
-    await this.touch(meta, now);
+    this.runTx(() => {
+      if (meta.phase === 'QUESTION') {
+        this.finalizeCurrentQuestion(meta);
+      }
+      meta.phase = 'FINISHED';
+      meta.pausedRemainingMs = null;
+      meta.questionEndsAt = null;
+      this.applyTouchFields(meta, now);
+      this.store.saveMeta(meta);
+    });
+    await this.store.scheduleAlarm(meta.expiresAt);
     return true;
   }
 
@@ -571,9 +651,9 @@ export class QuizRoomEngine {
 
     // Score/streak are intentionally deferred until finalizeCurrentQuestion() on REVEAL/NEXT/FINISH
     // so students cannot use reconnect/pause snapshots as a pre-reveal answer oracle.
-    const answeredCount = this.store.getAnswersForQuestion(meta.questionIndex).length;
+    // Avoid calling touch() per answer so 60-student bursts do not amplify SQLite row writes + setAlarm().
+    const answeredCount = this.store.countAnswersForQuestion(meta.questionIndex);
     const totalPlayers = this.store.countActivePlayers();
-    await this.touch(meta, now);
 
     return {
       ok: true,
@@ -583,14 +663,15 @@ export class QuizRoomEngine {
     };
   }
 
-  buildRevealed(meta: StoredRoomMeta): RevealedQuestion | null {
+  private buildRevealedFromData(
+    meta: StoredRoomMeta,
+    q: QuizQuestion | null,
+    answers: StoredAnswer[],
+    totalPlayers: number,
+  ): RevealedQuestion | null {
     if (meta.phase !== 'REVEAL' && meta.phase !== 'LEADERBOARD') return null;
-    if (meta.questionIndex < 0) return null;
-    const q = this.store.getQuestion(meta.questionIndex);
-    if (!q) return null;
+    if (meta.questionIndex < 0 || !q) return null;
 
-    const answers = this.store.getAnswersForQuestion(meta.questionIndex);
-    const totalPlayers = this.store.countActivePlayers();
     const correctCount = answers.filter((a) => a.isCorrect === true).length;
 
     const stats: RevealedQuestion['stats'] = {
@@ -630,7 +711,7 @@ export class QuizRoomEngine {
         }
       }
       stats.optionCounts = counts;
-      revealed.correctIndices = opts.flatMap((o, idx) => (o.right ? [idx] : []));
+      revealed.correctIndices = opts.flatMap((o, idx) => (o.right === true ? [idx] : []));
     } else if (q.type === 'VOTING') {
       const opts = q.answers as VotingAnswer[];
       const counts = new Array<number>(opts.length).fill(0);
@@ -670,26 +751,183 @@ export class QuizRoomEngine {
     return revealed;
   }
 
+  buildRevealed(meta: StoredRoomMeta): RevealedQuestion | null {
+    if (meta.phase !== 'REVEAL' && meta.phase !== 'LEADERBOARD') return null;
+    if (meta.questionIndex < 0) return null;
+    const q = this.store.getQuestion(meta.questionIndex);
+    if (!q) return null;
+    const answers = this.store.getAnswersForQuestion(meta.questionIndex);
+    const totalPlayers = this.store.countActivePlayers();
+    return this.buildRevealedFromData(meta, q, answers, totalPlayers);
+  }
+
+  /**
+   * Computes all shared state ONCE (O(N)) for broadcasting to host + up to 60 players.
+   * Eliminates O(N^2) SQLite scans and redundant JSON parses on every phase transition.
+   */
+  buildBroadcastBundle(connectedPlayerIds: Set<string>): BroadcastBundle | null {
+    const meta = this.store.getMeta();
+    if (!meta) return null;
+
+    const totalQuestions = this.store.getQuestionCount();
+    const needsQuestion =
+      meta.questionIndex >= 0 &&
+      (meta.phase === 'QUESTION' || meta.phase === 'REVEAL' || meta.phase === 'LEADERBOARD');
+    const q = needsQuestion ? this.store.getQuestion(meta.questionIndex) : null;
+    const hasMedia =
+      q && meta.phase === 'QUESTION' ? this.store.hasQuestionMedia(meta.questionIndex) : false;
+    const orderMapping = meta.phase === 'QUESTION' ? parseOrderMapping(meta.orderTokensJson) : null;
+
+    const sortedPlayers = this.store
+      .listActivePlayers()
+      .sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || a.joinedAt - b.joinedAt);
+
+    const playerById = new Map<string, StoredPlayer>();
+    const rankById = new Map<string, number>();
+    sortedPlayers.forEach((p, i) => {
+      playerById.set(p.id, p);
+      rankById.set(p.id, i + 1);
+    });
+
+    const isRevealed = meta.phase === 'REVEAL' || meta.phase === 'LEADERBOARD';
+    const needsAnswersList =
+      meta.questionIndex >= 0 && (meta.phase === 'QUESTION' || isRevealed);
+    const answersForQuestion = needsAnswersList
+      ? this.store.getAnswersForQuestion(meta.questionIndex)
+      : [];
+    const answerByPlayer = new Map<string, StoredAnswer>();
+    for (const a of answersForQuestion) {
+      answerByPlayer.set(a.playerId, a);
+    }
+
+    const imageUrl = this.resolveQuestionImageUrl(meta, hasMedia);
+    const currentQuestion =
+      q && (meta.phase === 'QUESTION' || meta.phase === 'REVEAL')
+        ? buildPublicQuestion(
+            q,
+            meta.questionIndex,
+            totalQuestions,
+            meta.settings.showAnswersOnPhone,
+            orderMapping,
+            imageUrl,
+          )
+        : null;
+
+    const revealed = isRevealed
+      ? this.buildRevealedFromData(meta, q, answersForQuestion, sortedPlayers.length)
+      : null;
+
+    const topPlayers =
+      meta.phase === 'LEADERBOARD' || meta.phase === 'FINISHED'
+        ? sortedPlayers.slice(0, 5).map((p, i) => ({ name: p.name, score: p.score, rank: i + 1 }))
+        : [];
+
+    const hostPlayers: PlayerSummary[] = sortedPlayers.map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score,
+      correctCount: p.correctCount,
+      streak: p.streak,
+      connected: connectedPlayerIds.has(p.id),
+      lastPoints: p.lastQuestionIdx === meta.questionIndex ? p.lastPoints : 0,
+      lastCorrect: p.lastQuestionIdx === meta.questionIndex ? p.lastCorrect : null,
+    }));
+
+    const hostSnapshot: RoomSnapshotForHost = {
+      role: 'host',
+      pin: meta.pin,
+      title: meta.title,
+      phase: meta.phase,
+      locked: meta.locked,
+      settings: meta.settings,
+      questionIndex: meta.questionIndex,
+      totalQuestions,
+      questionStartedAt: meta.questionStartedAt,
+      questionEndsAt: meta.questionEndsAt,
+      pausedRemainingMs: meta.pausedRemainingMs,
+      currentQuestion,
+      revealed,
+      answeredCount: answersForQuestion.length,
+      players: hostPlayers,
+      expiresAt: meta.expiresAt,
+    };
+
+    return {
+      hostSnapshot,
+      getPlayerSnapshot: (playerId: string): RoomSnapshotForPlayer | null => {
+        const me = playerById.get(playerId);
+        if (!me) return null;
+        const rank = rankById.get(playerId) ?? 0;
+        const myAns = answerByPlayer.get(playerId) ?? null;
+
+        return {
+          role: 'player',
+          pin: meta.pin,
+          title: meta.title,
+          phase: meta.phase,
+          locked: meta.locked,
+          playerId: me.id,
+          playerName: me.name,
+          score: me.score,
+          rank,
+          totalPlayers: sortedPlayers.length,
+          streak: me.streak,
+          questionIndex: meta.questionIndex,
+          totalQuestions,
+          questionEndsAt: meta.questionEndsAt,
+          pausedRemainingMs: meta.pausedRemainingMs,
+          currentQuestion,
+          hasAnswered: Boolean(myAns),
+          myLastResult: isRevealed
+            ? {
+                isCorrect: myAns ? myAns.isCorrect : q?.type === 'VOTING' ? null : false,
+                points: myAns ? myAns.points : 0,
+                totalScore: me.score,
+                rank,
+              }
+            : null,
+          revealed,
+          topPlayers,
+        };
+      },
+    };
+  }
+
   getHostSnapshot(connectedPlayerIds: Set<string>): RoomSnapshotForHost | null {
     const meta = this.store.getMeta();
     if (!meta) return null;
     const totalQuestions = this.store.getQuestionCount();
-    const q = meta.questionIndex >= 0 ? this.store.getQuestion(meta.questionIndex) : null;
-    const orderMapping = parseOrderMapping(meta.orderTokensJson);
+    const isRevealed = meta.phase === 'REVEAL' || meta.phase === 'LEADERBOARD';
+    const q =
+      meta.questionIndex >= 0 && (meta.phase === 'QUESTION' || isRevealed)
+        ? this.store.getQuestion(meta.questionIndex)
+        : null;
+    const hasMedia =
+      q && meta.phase === 'QUESTION' ? this.store.hasQuestionMedia(meta.questionIndex) : false;
+    const orderMapping = meta.phase === 'QUESTION' ? parseOrderMapping(meta.orderTokensJson) : null;
 
-    const players: PlayerSummary[] = this.store
+    const sortedPlayers = this.store
       .listActivePlayers()
-      .sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || a.joinedAt - b.joinedAt)
-      .map((p) => ({
-        id: p.id,
-        name: p.name,
-        score: p.score,
-        correctCount: p.correctCount,
-        streak: p.streak,
-        connected: connectedPlayerIds.has(p.id),
-        lastPoints: p.lastQuestionIdx === meta.questionIndex ? p.lastPoints : 0,
-        lastCorrect: p.lastQuestionIdx === meta.questionIndex ? p.lastCorrect : null,
-      }));
+      .sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || a.joinedAt - b.joinedAt);
+
+    const players: PlayerSummary[] = sortedPlayers.map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score,
+      correctCount: p.correctCount,
+      streak: p.streak,
+      connected: connectedPlayerIds.has(p.id),
+      lastPoints: p.lastQuestionIdx === meta.questionIndex ? p.lastPoints : 0,
+      lastCorrect: p.lastQuestionIdx === meta.questionIndex ? p.lastCorrect : null,
+    }));
+
+    const answers = isRevealed && meta.questionIndex >= 0 ? this.store.getAnswersForQuestion(meta.questionIndex) : null;
+    const answeredCount =
+      meta.questionIndex < 0
+        ? 0
+        : answers
+          ? answers.length
+          : this.store.countAnswersForQuestion(meta.questionIndex);
 
     return {
       role: 'host',
@@ -705,11 +943,17 @@ export class QuizRoomEngine {
       pausedRemainingMs: meta.pausedRemainingMs,
       currentQuestion:
         q && (meta.phase === 'QUESTION' || meta.phase === 'REVEAL')
-          ? buildPublicQuestion(q, meta.questionIndex, totalQuestions, meta.settings.showAnswersOnPhone, orderMapping)
+          ? buildPublicQuestion(
+              q,
+              meta.questionIndex,
+              totalQuestions,
+              meta.settings.showAnswersOnPhone,
+              orderMapping,
+              this.resolveQuestionImageUrl(meta, hasMedia),
+            )
           : null,
-      revealed: this.buildRevealed(meta),
-      answeredCount:
-        meta.questionIndex >= 0 ? this.store.getAnswersForQuestion(meta.questionIndex).length : 0,
+      revealed: isRevealed ? this.buildRevealedFromData(meta, q, answers ?? [], sortedPlayers.length) : null,
+      answeredCount,
       players,
       expiresAt: meta.expiresAt,
     };
@@ -726,12 +970,16 @@ export class QuizRoomEngine {
       .sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || a.joinedAt - b.joinedAt);
     const rank = sorted.findIndex((p) => p.id === me.id) + 1;
     const totalQuestions = this.store.getQuestionCount();
-    const q = meta.questionIndex >= 0 ? this.store.getQuestion(meta.questionIndex) : null;
-    const orderMapping = parseOrderMapping(meta.orderTokensJson);
+    const isRevealed = meta.phase === 'REVEAL' || meta.phase === 'LEADERBOARD';
+    const q =
+      meta.questionIndex >= 0 && (meta.phase === 'QUESTION' || isRevealed)
+        ? this.store.getQuestion(meta.questionIndex)
+        : null;
+    const hasMedia =
+      q && meta.phase === 'QUESTION' ? this.store.hasQuestionMedia(meta.questionIndex) : false;
+    const orderMapping = meta.phase === 'QUESTION' ? parseOrderMapping(meta.orderTokensJson) : null;
     const myAns =
       meta.questionIndex >= 0 ? this.store.getPlayerAnswer(me.id, meta.questionIndex) : null;
-
-    const isRevealed = meta.phase === 'REVEAL' || meta.phase === 'LEADERBOARD';
 
     return {
       role: 'player',
@@ -751,7 +999,14 @@ export class QuizRoomEngine {
       pausedRemainingMs: meta.pausedRemainingMs,
       currentQuestion:
         q && (meta.phase === 'QUESTION' || meta.phase === 'REVEAL')
-          ? buildPublicQuestion(q, meta.questionIndex, totalQuestions, meta.settings.showAnswersOnPhone, orderMapping)
+          ? buildPublicQuestion(
+              q,
+              meta.questionIndex,
+              totalQuestions,
+              meta.settings.showAnswersOnPhone,
+              orderMapping,
+              this.resolveQuestionImageUrl(meta, hasMedia),
+            )
           : null,
       hasAnswered: Boolean(myAns),
       myLastResult: isRevealed
@@ -825,10 +1080,14 @@ export class QuizRoomEngine {
     return false;
   }
 
-  private async touch(meta: StoredRoomMeta, now: number): Promise<void> {
+  private applyTouchFields(meta: StoredRoomMeta, now: number): void {
     meta.lastActivityAt = now;
     const hardCap = meta.createdAt + LIMITS.MAX_ROOM_LIFETIME_MS;
     meta.expiresAt = Math.min(now + LIMITS.ROOM_IDLE_TTL_MS, hardCap);
+  }
+
+  private async touch(meta: StoredRoomMeta, now: number): Promise<void> {
+    this.applyTouchFields(meta, now);
     this.store.saveMeta(meta);
     await this.store.scheduleAlarm(meta.expiresAt);
   }

@@ -23,6 +23,7 @@ export async function fetchPublicConfig(): Promise<AppPublicConfig> {
       robotsNoindex: true,
       maxPlayersPerRoom: 60,
       roomIdleTtlMinutes: 120,
+      roomMaxLifetimeMinutes: 240,
     };
   }
 }
@@ -74,12 +75,67 @@ export interface RoomStatusResponse {
   playerCount?: number;
   maxPlayers?: number;
   askStudentCode?: boolean;
+  rateLimited?: boolean;
+  retryAfterSec?: number;
+  networkError?: boolean;
+  message?: string;
 }
 
 export async function getRoomStatus(pin: string): Promise<RoomStatusResponse> {
   const resp = await fetch(`/api/rooms/${encodeURIComponent(pin)}`, { cache: 'no-store' });
-  const data = (await resp.json().catch(() => ({ exists: false }))) as RoomStatusResponse;
-  return data;
+  const data = (await resp.json().catch(() => ({}))) as Partial<RoomStatusResponse> & {
+    code?: string;
+    message?: string;
+  };
+  if (resp.status === 429) {
+    const retryAfterHeader = Number(resp.headers.get('Retry-After'));
+    return {
+      exists: false,
+      rateLimited: true,
+      retryAfterSec: Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? retryAfterHeader : undefined,
+      message: data.message,
+    };
+  }
+  if (resp.status === 404 || resp.status === 400) {
+    return { exists: false };
+  }
+  if (!resp.ok) {
+    return {
+      exists: false,
+      networkError: true,
+      message: data.message,
+    };
+  }
+  return {
+    ...data,
+    exists: Boolean(data.exists),
+  };
+}
+
+export async function closeLiveRoom(
+  pin: string,
+  hostToken: string,
+): Promise<{ ok: true; alreadyClosed: boolean }> {
+  const resp = await fetch(`/api/rooms/${encodeURIComponent(pin)}/close`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hostToken }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    wiped?: boolean;
+    alreadyClosed?: boolean;
+    code?: string;
+    message?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    throw {
+      status: resp.status,
+      code: data.code ?? 'close_failed',
+      message: data.message ?? `Máy chủ trả lỗi HTTP ${resp.status} khi đóng phòng.`,
+    } satisfies ApiError;
+  }
+  return { ok: true, alreadyClosed: Boolean(data.alreadyClosed) };
 }
 
 export async function joinLiveRoom(

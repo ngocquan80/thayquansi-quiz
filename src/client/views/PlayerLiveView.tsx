@@ -35,6 +35,9 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
     title?: string;
     locked?: boolean;
     askStudentCode?: boolean;
+    rateLimited?: boolean;
+    networkError?: boolean;
+    message?: string;
   }>({ checked: false, exists: false });
 
   const [nameInput, setNameInput] = useState('');
@@ -51,8 +54,9 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
 
-  // Per-question draft inputs
-  const [submittedIdx, setSubmittedIdx] = useState(-1);
+  // Per-question draft & server-confirmed submission state
+  const [confirmedIdx, setConfirmedIdx] = useState(-1);
+  const [pendingSubmitIdx, setPendingSubmitIdx] = useState(-1);
   const [selectedChecks, setSelectedChecks] = useState<number[]>([]);
   const [textDraft, setTextDraft] = useState('');
   const [orderDraft, setOrderDraft] = useState<PublicOrderItem[]>([]);
@@ -60,6 +64,17 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
   const wsRef = useRef<WebSocket | null>(null);
   const lastQIdxRef = useRef(-1);
   const endedRef = useRef(false);
+  const pendingSubmitRef = useRef(-1);
+  const pendingTimerRef = useRef<number | null>(null);
+
+  const clearPendingSubmit = () => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+    pendingSubmitRef.current = -1;
+    setPendingSubmitIdx(-1);
+  };
 
   // Look up room status when 6-digit PIN is ready and not yet joined
   useEffect(() => {
@@ -84,10 +99,13 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
           title: res.title,
           locked: res.locked,
           askStudentCode: res.askStudentCode,
+          rateLimited: res.rateLimited,
+          networkError: res.networkError,
+          message: res.message,
         });
       })
       .catch(() => {
-        if (active) setRoomInfo({ checked: true, exists: false });
+        if (active) setRoomInfo({ checked: true, exists: false, networkError: true });
       });
     return () => {
       active = false;
@@ -143,32 +161,50 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
             setSelectedChecks([]);
             setTextDraft('');
             setOrderDraft(msg.state.currentQuestion?.orderItems ?? []);
-            setSubmittedIdx(msg.state.hasAnswered ? msg.state.questionIndex : -1);
+            clearPendingSubmit();
+            setConfirmedIdx(msg.state.hasAnswered ? msg.state.questionIndex : -1);
           } else if (msg.state.hasAnswered) {
-            setSubmittedIdx(msg.state.questionIndex);
+            clearPendingSubmit();
+            setConfirmedIdx(msg.state.questionIndex);
+          } else if (msg.state.phase !== 'QUESTION') {
+            clearPendingSubmit();
           }
-          if (msg.state.phase === 'REVEAL' && msg.state.myLastResult) {
+          if (msg.state.phase === 'REVEAL' && msg.state.myLastResult && msg.state.hasAnswered) {
             if (msg.state.myLastResult.isCorrect === true) soundFx.correct();
             else if (msg.state.myLastResult.isCorrect === false) soundFx.wrong();
           }
         } else if (msg.type === 'answer_ack') {
-          setSubmittedIdx(msg.questionIndex);
+          clearPendingSubmit();
+          setConfirmedIdx(msg.questionIndex);
+          setToast('');
           soundFx.submit();
         } else if (msg.type === 'kicked' || msg.type === 'room_closed') {
+          clearPendingSubmit();
           endedRef.current = true;
           clearPlayerSession(session.pin);
           setEndedMsg(msg.reason);
           setConnStatus('ended');
         } else if (msg.type === 'error') {
+          clearPendingSubmit();
+          if (msg.code === 'already_answered' && lastQIdxRef.current >= 0) {
+            setConfirmedIdx(lastQIdxRef.current);
+          }
           setToast(msg.message);
         }
       };
 
       ws.onclose = (ev) => {
         if (pingTimer) window.clearInterval(pingTimer);
+        clearPendingSubmit();
         if (!alive || endedRef.current) return;
         if (ev.code === 4401 || ev.code === 4403) {
           clearPlayerSession(session.pin);
+          lastQIdxRef.current = -1;
+          setState(null);
+          setConfirmedIdx(-1);
+          setSelectedChecks([]);
+          setTextDraft('');
+          setOrderDraft([]);
           setSession(null);
           setJoinErr('Phiên tham gia đã hết hạn hoặc phòng đã đóng.');
           return;
@@ -190,6 +226,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
       alive = false;
       if (retryTimer) window.clearTimeout(retryTimer);
       if (pingTimer) window.clearInterval(pingTimer);
+      clearPendingSubmit();
       try {
         wsRef.current?.close(1000, 'Player left');
       } catch {
@@ -249,7 +286,17 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
 
   const submitAnswer = (submission: AnswerSubmission) => {
     if (!state || state.phase !== 'QUESTION') return;
-    if (submittedIdx === state.questionIndex) return;
+    if (state.pausedRemainingMs !== null) {
+      setToast('Giáo viên đang tạm dừng đồng hồ — vui lòng chờ tiếp tục để chọn đáp án.');
+      return;
+    }
+    if (
+      state.hasAnswered ||
+      confirmedIdx === state.questionIndex ||
+      pendingSubmitIdx === state.questionIndex
+    ) {
+      return;
+    }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       setToast('Mạng đang nối lại, vui lòng bấm gửi lại sau 1 giây.');
@@ -260,8 +307,22 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
       questionIndex: state.questionIndex,
       submission,
     };
+    const qIdx = state.questionIndex;
     ws.send(JSON.stringify(cmd));
-    setSubmittedIdx(state.questionIndex);
+    setToast('');
+    pendingSubmitRef.current = qIdx;
+    setPendingSubmitIdx(qIdx);
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+    }
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingTimerRef.current = null;
+      if (pendingSubmitRef.current === qIdx) {
+        pendingSubmitRef.current = -1;
+        setPendingSubmitIdx(-1);
+        setToast('Chưa nhận được xác nhận từ máy chủ — vui lòng bấm gửi lại.');
+      }
+    }, 6000);
   };
 
   if (endedMsg) {
@@ -311,9 +372,25 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
               {roomInfo.locked ? ' (đang khóa)' : ''}
             </div>
           )}
-          {roomInfo.checked && !roomInfo.exists && pin.length === 6 && (
-            <div className="alert alert-err">Không tìm thấy phòng {pin} (hoặc phòng đã tự xóa).</div>
+          {roomInfo.checked && roomInfo.rateLimited && pin.length === 6 && (
+            <div className="alert alert-info" role="status">
+              Mạng trường đang có nhiều bạn vào cùng lúc — bạn vẫn có thể nhập tên và bấm{' '}
+              <strong>Tham gia ngay</strong>, hoặc thử lại sau vài giây.
+            </div>
           )}
+          {roomInfo.checked && roomInfo.networkError && pin.length === 6 && (
+            <div className="alert alert-info" role="status">
+              Chưa kiểm tra được trạng thái phòng lúc này — bạn vẫn có thể nhập tên và bấm{' '}
+              <strong>Tham gia ngay</strong>.
+            </div>
+          )}
+          {roomInfo.checked &&
+            !roomInfo.exists &&
+            !roomInfo.rateLimited &&
+            !roomInfo.networkError &&
+            pin.length === 6 && (
+              <div className="alert alert-err">Không tìm thấy phòng {pin} (hoặc phòng đã tự xóa).</div>
+            )}
 
           <div className="stack-xs">
             <label htmlFor="p-name" className="field-label">
@@ -350,7 +427,10 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
     );
   }
 
-  const alreadySent = Boolean(state && (state.hasAnswered || submittedIdx === state.questionIndex));
+  const isPaused = Boolean(state && state.phase === 'QUESTION' && state.pausedRemainingMs !== null);
+  const alreadyConfirmed = Boolean(state && (state.hasAnswered || confirmedIdx === state.questionIndex));
+  const isSubmitting = Boolean(state && !alreadyConfirmed && pendingSubmitIdx === state.questionIndex);
+  const controlsLocked = isPaused || isSubmitting;
 
   return (
     <div className="player-shell">
@@ -394,13 +474,24 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
             </span>
           </div>
 
-          {alreadySent ? (
+          {alreadyConfirmed ? (
             <div className="card player-card stack-sm center-text">
-              <h2>✓ Đã gửi câu trả lời!</h2>
+              <h2>✓ Máy chủ đã nhận câu trả lời!</h2>
               <p className="muted">Chờ cả lớp trả lời xong để xem đáp án và điểm số.</p>
             </div>
           ) : (
             <>
+              {isPaused && (
+                <div className="alert alert-info" role="status">
+                  ⏸ Giáo viên đang tạm dừng đồng hồ — chờ tiếp tục để chọn đáp án.
+                </div>
+              )}
+              {isSubmitting && (
+                <div className="alert alert-info" role="status">
+                  Đang gửi câu trả lời lên máy chủ...
+                </div>
+              )}
+
               <div className="card player-q-card">
                 <p className="player-q-text">
                   <MathText text={state.currentQuestion.question} />
@@ -424,6 +515,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                           key={opt.index}
                           type="button"
                           className="player-tile"
+                          disabled={controlsLocked}
                           style={{ backgroundColor: th.bg, color: th.fg }}
                           onClick={() =>
                             submitAnswer(
@@ -461,6 +553,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                           key={opt.index}
                           type="button"
                           className={`player-tile ${checked ? 'tile-selected' : ''}`}
+                          disabled={controlsLocked}
                           style={{ backgroundColor: th.bg, color: th.fg }}
                           aria-pressed={checked}
                           onClick={() =>
@@ -488,10 +581,10 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                   <button
                     type="button"
                     className="btn btn-primary btn-lg btn-block"
-                    disabled={selectedChecks.length === 0}
+                    disabled={controlsLocked || selectedChecks.length === 0}
                     onClick={() => submitAnswer({ type: 'CHECK', choices: selectedChecks })}
                   >
-                    Gửi đáp án ({selectedChecks.length} ô)
+                    {isSubmitting ? 'Đang gửi...' : `Gửi đáp án (${selectedChecks.length} ô)`}
                   </button>
                 </div>
               )}
@@ -505,12 +598,13 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                     id="p-text-ans"
                     type="text"
                     className="input input-lg"
+                    disabled={controlsLocked}
                     maxLength={LIMITS.MAX_TEXT_SUBMISSION_LENGTH}
                     placeholder="Gõ đáp án..."
                     value={textDraft}
                     onChange={(e) => setTextDraft(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && textDraft.trim()) {
+                      if (e.key === 'Enter' && !controlsLocked && textDraft.trim()) {
                         submitAnswer({ type: 'TEXT', text: textDraft });
                       }
                     }}
@@ -518,10 +612,10 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                   <button
                     type="button"
                     className="btn btn-primary btn-lg btn-block"
-                    disabled={!textDraft.trim()}
+                    disabled={controlsLocked || !textDraft.trim()}
                     onClick={() => submitAnswer({ type: 'TEXT', text: textDraft })}
                   >
-                    Gửi câu trả lời
+                    {isSubmitting ? 'Đang gửi...' : 'Gửi câu trả lời'}
                   </button>
                 </div>
               )}
@@ -539,7 +633,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                           type="button"
                           className="btn btn-secondary btn-sm"
                           aria-label={`Đưa mục ${pos + 1} lên`}
-                          disabled={pos === 0}
+                          disabled={controlsLocked || pos === 0}
                           onClick={() => {
                             const c = [...orderDraft];
                             const t = c[pos - 1]!;
@@ -554,7 +648,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                           type="button"
                           className="btn btn-secondary btn-sm"
                           aria-label={`Đưa mục ${pos + 1} xuống`}
-                          disabled={pos === orderDraft.length - 1}
+                          disabled={controlsLocked || pos === orderDraft.length - 1}
                           onClick={() => {
                             const c = [...orderDraft];
                             const t = c[pos + 1]!;
@@ -571,11 +665,12 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
                   <button
                     type="button"
                     className="btn btn-primary btn-lg btn-block"
+                    disabled={controlsLocked}
                     onClick={() =>
                       submitAnswer({ type: 'ORDER', tokens: orderDraft.map((i) => i.token) })
                     }
                   >
-                    Gửi thứ tự
+                    {isSubmitting ? 'Đang gửi...' : 'Gửi thứ tự'}
                   </button>
                 </div>
               )}
@@ -584,27 +679,40 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
         </div>
       ) : state.phase === 'REVEAL' || state.phase === 'LEADERBOARD' ? (
         <div className="card player-card stack-md center-text">
-          {state.myLastResult?.isCorrect === true && (
-            <div className="result-banner good">
-              <h1>✓ Chính xác!</h1>
-              <p className="big-score">+{state.myLastResult.points} điểm</p>
-            </div>
-          )}
-          {state.myLastResult?.isCorrect === false && (
-            <div className="result-banner bad">
-              <h1>Chưa đúng</h1>
-              <p>
-                {state.myLastResult.points > 0
-                  ? `Điểm từng phần: +${state.myLastResult.points}đ`
-                  : 'Cố lên ở câu tiếp theo nhé!'}
+          {!state.hasAnswered ? (
+            <div className="result-banner neutral">
+              <h1>{state.revealed?.type === 'VOTING' ? 'Chưa gửi bình chọn' : 'Chưa nộp bài'}</h1>
+              <p className="muted">
+                {state.revealed?.type === 'VOTING'
+                  ? 'Bạn chưa kịp bình chọn ở câu này.'
+                  : 'Bạn chưa kịp gửi đáp án ở câu này — cố lên ở câu tiếp theo nhé!'}
               </p>
             </div>
-          )}
-          {state.myLastResult?.isCorrect === null && (
-            <div className="result-banner neutral">
-              <h1>Đã ghi nhận bình chọn</h1>
-              <p className="muted">Câu bình chọn không tính điểm.</p>
-            </div>
+          ) : (
+            <>
+              {state.myLastResult?.isCorrect === true && (
+                <div className="result-banner good">
+                  <h1>✓ Chính xác!</h1>
+                  <p className="big-score">+{state.myLastResult.points} điểm</p>
+                </div>
+              )}
+              {state.myLastResult?.isCorrect === false && (
+                <div className="result-banner bad">
+                  <h1>Chưa đúng</h1>
+                  <p>
+                    {state.myLastResult.points > 0
+                      ? `Điểm từng phần: +${state.myLastResult.points}đ`
+                      : 'Cố lên ở câu tiếp theo nhé!'}
+                  </p>
+                </div>
+              )}
+              {state.myLastResult?.isCorrect === null && (
+                <div className="result-banner neutral">
+                  <h1>Đã ghi nhận bình chọn</h1>
+                  <p className="muted">Câu bình chọn không tính điểm.</p>
+                </div>
+              )}
+            </>
           )}
           <p className="lead">
             Tổng điểm: <strong>{state.score}</strong> · Hạng{' '}

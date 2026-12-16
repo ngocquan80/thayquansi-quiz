@@ -61,7 +61,7 @@ export function HomeView({
           <p className="lead">
             Dán câu hỏi từ Word/AI, nhập Excel hoặc mở tệp <code>.cqa</code> của ClassQuiz —
             chiếu mã PIN/QR cho tối đa <strong>60 học sinh</strong> chơi trực tiếp. Không cần đăng ký tài khoản,
-            phòng tự xóa sạch sau khi kết thúc.
+            phòng tự xóa khi đóng hoặc sau 2 giờ không hoạt động (tối đa 4 giờ).
           </p>
           <div className="btn-row">
             <button type="button" className="btn btn-primary btn-lg" onClick={onCreateQuickPaste}>

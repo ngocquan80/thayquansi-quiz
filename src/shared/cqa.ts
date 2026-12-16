@@ -301,36 +301,65 @@ export function decodeCqa(data: Uint8Array): DecodeCqaResult {
 
     let answers: QuizQuestion['answers'];
     if (qType === 'ABCD' || qType === 'CHECK') {
-      const parsed: ABCDAnswer[] = rawAnswers
-        .slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)
-        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-        .map((a) => ({
-          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
-          right: Boolean(a.right),
-          ...(sanitizeColor(a.color) ? { color: sanitizeColor(a.color) } : {}),
-        }))
-        .filter((a) => a.answer.length > 0);
+      let hadInvalidRightType = false;
+      const parsed: ABCDAnswer[] = [];
+      for (const rawAns of rawAnswers.slice(0, LIMITS.MAX_OPTIONS_PER_QUESTION)) {
+        if (!rawAns || typeof rawAns !== 'object' || Array.isArray(rawAns)) continue;
+        const a = rawAns as Record<string, unknown>;
+        const answerText = String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH);
+        if (!answerText) continue;
+        if (a.right !== undefined && typeof a.right !== 'boolean') {
+          hadInvalidRightType = true;
+        }
+        const safeColor = sanitizeColor(a.color);
+        parsed.push({
+          answer: answerText,
+          right: a.right === true,
+          ...(safeColor ? { color: safeColor } : {}),
+        });
+      }
       if (parsed.length < 2) {
         warnings.push(`Câu thứ ${i + 1} cần ít nhất 2 lựa chọn, đã bỏ qua.`);
         continue;
       }
-      if (!parsed.some((a) => a.right)) {
-        parsed[0]!.right = true;
-        warnings.push(`Câu thứ ${i + 1} chưa đánh dấu đáp án đúng — tạm gán đáp án A để thầy/cô kiểm tra lại.`);
+      if (hadInvalidRightType) {
+        warnings.push(
+          `Câu thứ ${i + 1}: có giá trị "right" không phải kiểu true/false — đã đặt về sai để thầy/cô kiểm tra lại.`,
+        );
+      }
+      const rightCount = parsed.filter((a) => a.right).length;
+      if (rightCount === 0) {
+        warnings.push(
+          `Câu thứ ${i + 1}: chưa đánh dấu đáp án đúng — vui lòng chọn lại trong Trình soạn trước khi mở phòng Live.`,
+        );
+      } else if (qType === 'ABCD' && rightCount > 1) {
+        warnings.push(
+          `Câu thứ ${i + 1} (ABCD): đang có ${rightCount} đáp án đúng — vui lòng chỉ giữ 1 đáp án đúng hoặc đổi sang dạng CHECK.`,
+        );
       }
       answers = parsed;
     } else if (qType === 'TEXT') {
-      const parsed: TextAnswer[] = rawAnswers
-        .slice(0, 12)
-        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-        .map((a) => ({
-          answer: String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH),
-          case_sensitive: Boolean(a.case_sensitive),
-        }))
-        .filter((a) => a.answer.length > 0);
+      let hadInvalidCaseType = false;
+      const parsed: TextAnswer[] = [];
+      for (const rawAns of rawAnswers.slice(0, 12)) {
+        if (!rawAns || typeof rawAns !== 'object' || Array.isArray(rawAns)) continue;
+        const a = rawAns as Record<string, unknown>;
+        const answerText = String(a.answer ?? '').trim().slice(0, LIMITS.MAX_ANSWER_TEXT_LENGTH);
+        if (!answerText) continue;
+        if (a.case_sensitive !== undefined && typeof a.case_sensitive !== 'boolean') {
+          hadInvalidCaseType = true;
+        }
+        parsed.push({
+          answer: answerText,
+          case_sensitive: a.case_sensitive === true,
+        });
+      }
       if (parsed.length < 1) {
         warnings.push(`Câu trả lời ngắn thứ ${i + 1} thiếu đáp án đúng, đã bỏ qua.`);
         continue;
+      }
+      if (hadInvalidCaseType) {
+        warnings.push(`Câu trả lời ngắn thứ ${i + 1}: trường phân biệt HOA/thường không hợp lệ, đã đặt về không phân biệt.`);
       }
       answers = parsed;
     } else if (qType === 'VOTING') {
@@ -388,7 +417,7 @@ export function decodeCqa(data: Uint8Array): DecodeCqaResult {
       answers,
       image: imgDataUrl,
       ...(explanation ? { explanation } : {}),
-      hide_results: Boolean(q.hide_results),
+      hide_results: q.hide_results === true,
       score_multiplier:
         typeof q.score_multiplier === 'number' && q.score_multiplier > 0 && q.score_multiplier <= 3
           ? q.score_multiplier
@@ -456,7 +485,7 @@ export function encodeCqa(deck: QuizDeck): Uint8Array {
       type: q.type,
       answers: cleanAnswers,
       image: imageRef,
-      hide_results: Boolean(q.hide_results),
+      hide_results: q.hide_results === true,
       score_multiplier: q.score_multiplier ?? 1,
       ...(q.explanation ? { explanation: q.explanation } : {}),
     };
