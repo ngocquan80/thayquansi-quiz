@@ -10,11 +10,14 @@ declare global {
     QUIZ_ROOM: DurableObjectNamespace<QuizRoomDO>;
     APP_ENV: string;
     ROBOTS_NOINDEX: string;
+    ACCESS_GATE: string;
     SOURCE_REPO_URL: string;
     TURNSTILE_SITE_KEY: string;
     TURNSTILE_HOSTNAMES: string;
     TURNSTILE_DEV_BYPASS: string;
     TURNSTILE_SECRET?: string;
+    QUIZ_GATE_PASSWORD?: string;
+    QUIZ_SESSION_SECRET?: string;
   }
 }
 

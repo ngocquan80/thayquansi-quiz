@@ -32,6 +32,7 @@ export function LaunchLiveModal({
   const [turnstileResetCount, setTurnstileResetCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>('');
+  const [authExpired, setAuthExpired] = useState(false);
   const [showOfflineFallback, setShowOfflineFallback] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -132,6 +133,7 @@ export function LaunchLiveModal({
     abortRef.current = ctrl;
     setBusy(true);
     setError('');
+    setAuthExpired(false);
     setShowOfflineFallback(false);
     try {
       const res = await createLiveRoom(deck, settings, turnstileToken, ctrl.signal);
@@ -141,6 +143,7 @@ export function LaunchLiveModal({
       if (ctrl.signal.aborted || !mountedRef.current) return;
       const apiErr = e as Partial<ApiError>;
       setError(apiErr.message ?? 'Không thể kết nối máy chủ. Thầy/cô có thể chuyển sang Chiếu lớp ngoại tuyến.');
+      setAuthExpired(apiErr.status === 401 && apiErr.code === 'teacher_auth_required');
       setShowOfflineFallback(true);
       // Turnstile tokens are strictly single-use: always reset after any failed submission
       if (needsToken) {
@@ -252,6 +255,11 @@ export function LaunchLiveModal({
         {error && (
           <div className="alert alert-err stack-xs" role="alert">
             <span>{error}</span>
+            {authExpired && (
+              <a href="/login" className="btn btn-primary">
+                Đăng nhập lại khu vực Giáo viên →
+              </a>
+            )}
             {showOfflineFallback && (
               <button
                 type="button"

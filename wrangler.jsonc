@@ -27,6 +27,7 @@
   "vars": {
     "APP_ENV": "pilot",
     "ROBOTS_NOINDEX": "true",
+    "ACCESS_GATE": "teacher",
     "SOURCE_REPO_URL": "https://github.com/ngocquan80/thayquansi-quiz",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGmEnbgRX1I2ZQco",
     "TURNSTILE_HOSTNAMES": "quiz.thayquansi.id.vn",

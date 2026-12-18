@@ -19,7 +19,7 @@ function offlineServiceWorkerPlugin(): Plugin {
       const distRoot = path.resolve(outDir);
       if (!fs.existsSync(distRoot)) return;
 
-      const precache = new Set<string>(['/']);
+      const precache = new Set<string>();
       for (const staticFile of ['favicon.svg', 'site.webmanifest', 'icon-192.png', 'icon-512.png']) {
         if (fs.existsSync(path.join(distRoot, staticFile))) {
           precache.add(`/${staticFile}`);
@@ -59,7 +59,21 @@ const STATIC_SHELL_FILES = new Set(['/favicon.svg', '/site.webmanifest', '/icon-
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting()),
+    caches
+      .open(CACHE_NAME)
+      .then(async (cache) => {
+        await cache.addAll(PRECACHE_URLS);
+        // Only cache '/' when it responds 200 without redirect (never cache /login redirects under '/')
+        try {
+          const rootRes = await fetch('/', { redirect: 'manual', credentials: 'same-origin' });
+          if (rootRes.ok && !rootRes.redirected && rootRes.type === 'basic') {
+            await cache.put('/', rootRes);
+          }
+        } catch {
+          // Ignore offline install error for root HTML
+        }
+      })
+      .then(() => self.skipWaiting()),
   );
 });
 
@@ -86,11 +100,14 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   const p = url.pathname;
-  // Never intercept live APIs, WebSockets, live room routes, SW itself, or SEO control files
+  // Never intercept live APIs, WebSockets, live room routes, auth gate, SW itself, or SEO control files
   if (
     p.startsWith('/api/') ||
     p.startsWith('/ws/') ||
     p.startsWith('/phong/') ||
+    p === '/login' ||
+    p === '/login/' ||
+    p.startsWith('/auth/') ||
     p === '/sw.js' ||
     p === '/robots.txt' ||
     p === '/sitemap.xml' ||
@@ -105,7 +122,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && p === '/') {
+          if (res.ok && !res.redirected && res.type === 'basic' && p === '/') {
             const copy = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/', copy)).catch(() => {});
           }

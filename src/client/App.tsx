@@ -109,6 +109,8 @@ export function App() {
   const [launchDeck, setLaunchDeck] = useState<QuizDeck | null>(null);
   const [importNotice, setImportNotice] = useState('');
   const [importError, setImportError] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
+  const teacherLocked = Boolean(config.accessGateEnabled && !config.teacherAuthenticated);
   const editorDirtyRef = useRef(false);
   const routeRef = useRef<RouteState>(route);
   const initialPathRef = useRef<string>(window.location.pathname);
@@ -205,6 +207,41 @@ export function App() {
     }
   }, [route.screen]);
 
+  // Hard client-side guard: unauthenticated students on /vao cannot switch to teacher views via History API
+  useEffect(() => {
+    if (teacherLocked && route.screen !== 'player') {
+      window.location.replace('/login');
+    }
+  }, [teacherLocked, route.screen]);
+
+  const handleTeacherLogout = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      if ('caches' in window) {
+        const keys = await window.caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith('tqs-quiz-cache-'))
+            .map((k) => window.caches.open(k).then((cache) => cache.delete('/'))),
+        );
+      }
+    } catch {
+      // Ignore cache cleanup errors in restricted/private contexts
+    }
+    try {
+      await fetch('/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        redirect: 'manual',
+      });
+    } catch {
+      // Fall back to direct login navigation
+    }
+    window.location.assign('/login?logged_out=1');
+  };
+
   const confirmLeaveEditorIfDirty = (): boolean => {
     if (routeRef.current.screen !== 'editor' || !editorDirtyRef.current) return true;
     const ok = window.confirm('Bạn có thay đổi chưa lưu trong trình soạn. Bạn có chắc muốn rời đi không?');
@@ -216,6 +253,10 @@ export function App() {
   };
 
   const navigate = (next: RouteState, path?: string) => {
+    if (teacherLocked && next.screen !== 'player') {
+      window.location.assign('/login');
+      return;
+    }
     if (routeRef.current.screen === 'editor' && next.screen !== 'editor') {
       if (!confirmLeaveEditorIfDirty()) return;
       if (next.screen === 'home') clearEditorDraft();
@@ -395,20 +436,41 @@ export function App() {
   );
 
   // Full-viewport Surface 2 stages (no Drafting Paper chrome cluttering projector/phone)
+  if (route.screen === 'player') {
+    return (
+      <PlayerLiveView
+        initialPin={route.pin}
+        teacherLocked={teacherLocked}
+        onExit={() => {
+          if (teacherLocked) {
+            window.location.assign('/login');
+            return;
+          }
+          navigate({ screen: 'home' }, '/');
+        }}
+      />
+    );
+  }
+  if (teacherLocked) {
+    return (
+      <div className="player-shell">
+        <main id="main-content" tabIndex={-1} className="player-main">
+          <div className="card player-card stack-md center-text">
+            <h1>Đang chuyển sang cổng đăng nhập Giáo viên...</h1>
+            <a href="/login" className="btn btn-primary btn-lg">
+              Mở trang đăng nhập
+            </a>
+          </div>
+        </main>
+      </div>
+    );
+  }
   if (route.screen === 'host') {
     return (
       <HostLiveView
         key={route.pin}
         pin={route.pin}
         hostToken={route.hostToken}
-        onExit={() => navigate({ screen: 'home' }, '/')}
-      />
-    );
-  }
-  if (route.screen === 'player') {
-    return (
-      <PlayerLiveView
-        initialPin={route.pin}
         onExit={() => navigate({ screen: 'home' }, '/')}
       />
     );
@@ -437,9 +499,23 @@ export function App() {
       <div className="trust-bar">
         <div className="container trust-bar-inner">
           <span>Miễn phí 0đ · Không tài khoản · Tự xóa khi đóng phòng (hoặc sau 2 giờ không hoạt động, tối đa 4 giờ)</span>
-          <a href="https://thayquansi.id.vn" rel="noopener noreferrer" className="trust-link">
-            ← Về thayquansi.id.vn
-          </a>
+          <div className="trust-actions">
+            {config.accessGateEnabled && config.teacherAuthenticated && (
+              <form
+                method="POST"
+                action="/auth/logout"
+                className="trust-logout-form"
+                onSubmit={(e) => void handleTeacherLogout(e)}
+              >
+                <button type="submit" className="trust-logout-btn" disabled={loggingOut}>
+                  {loggingOut ? 'Đang khóa...' : 'Khóa / Đăng xuất'}
+                </button>
+              </form>
+            )}
+            <a href="https://thayquansi.id.vn" rel="noopener noreferrer" className="trust-link">
+              ← Về thayquansi.id.vn
+            </a>
+          </div>
         </div>
       </div>
 

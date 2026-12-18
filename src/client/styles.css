@@ -163,6 +163,48 @@ select:focus-visible {
   padding-bottom: 7px;
 }
 
+.trust-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.trust-logout-form {
+  margin: 0;
+  display: inline-flex;
+}
+
+.trust-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.trust-logout-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.trust-logout-btn:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.trust-logout-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
 .trust-link {
   display: inline-flex;
   align-items: center;

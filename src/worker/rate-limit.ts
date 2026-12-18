@@ -82,6 +82,15 @@ export class EphemeralRateLimiter {
     this.buckets.set(key, bucket);
   }
 
+  /**
+   * Clears the recorded bucket for a client IP (e.g., after a successful login).
+   */
+  async clear(rawIp: string): Promise<void> {
+    if (!this.salt || this.buckets.size === 0) return;
+    const key = await this.resolveKey(rawIp);
+    this.buckets.delete(key);
+  }
+
   async allow(rawIp: string, now = Date.now()): Promise<{ allowed: boolean; retryAfterSec: number }> {
     const key = await this.resolveKey(rawIp);
     const cutoff = now - this.windowMs;

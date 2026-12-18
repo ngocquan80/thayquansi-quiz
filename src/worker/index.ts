@@ -3,6 +3,17 @@
 
 import { LIMITS, type AppPublicConfig } from '../shared/types';
 import { validateQuizDeckForLive } from '../shared/validation';
+import {
+  LOGIN_RATE_LIMIT_WINDOW_MS,
+  MAX_LOGIN_FAILED_ATTEMPTS,
+  getTeacherGateStatus,
+  guardTeacherApiRequest,
+  guardTeacherPageRequest,
+  handleGateAuthRequest,
+  isGateAuthPath,
+  isTeacherGateEnabled,
+  isTeacherProtectedPagePath,
+} from './gate';
 import { EphemeralRateLimiter } from './rate-limit';
 import { QuizRoomDO } from './room-do';
 import {
@@ -30,6 +41,12 @@ const wsConnectLimiter = new EphemeralRateLimiter(600, 5 * 60 * 1000, 2048);
 const closeRoomLimiter = new EphemeralRateLimiter(60, 5 * 60 * 1000, 1024);
 // Gated by valid PIN + 64-bit per-room mediaNonce + active question index
 const mediaLimiter = new EphemeralRateLimiter(2400, 5 * 60 * 1000, 2048);
+// Teacher access gate failed-login limiter (8 failed attempts / 10 minutes per salted IP hash)
+const loginFailLimiter = new EphemeralRateLimiter(
+  MAX_LOGIN_FAILED_ATTEMPTS,
+  LOGIN_RATE_LIMIT_WINDOW_MS,
+  512,
+);
 
 // API & WebSocket routes are permanently non-indexable even after Phase 2 opens `/`
 const LOCKED_SUBROUTE_NOINDEX = true;
@@ -41,11 +58,17 @@ function isNoindex(env: Env): boolean {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const noindex = isNoindex(env);
+    const gateEnabled = isTeacherGateEnabled(env);
+    const noindex = gateEnabled || isNoindex(env);
 
     // Health probe
     if (url.pathname === '/api/health' && request.method === 'GET') {
       return jsonResponse({ ok: true, service: 'thayquansi-quiz' }, 200, LOCKED_SUBROUTE_NOINDEX);
+    }
+
+    // Teacher password gate auth endpoints (/login, /auth/login, /auth/logout)
+    if (isGateAuthPath(url.pathname)) {
+      return handleGateAuthRequest(request, env, loginFailLimiter);
     }
 
     // Public client configuration (zero secrets)
@@ -54,6 +77,7 @@ export default {
         env.APP_ENV === 'local' &&
         env.TURNSTILE_DEV_BYPASS === 'true' &&
         isLocalHostname(url.hostname);
+      const gateStatus = await getTeacherGateStatus(request, env);
       const cfg: AppPublicConfig = {
         turnstileSiteKey: (env.TURNSTILE_SITE_KEY ?? '').trim(),
         turnstileRequired: !localBypassActive,
@@ -62,12 +86,17 @@ export default {
         maxPlayersPerRoom: LIMITS.MAX_PLAYERS_PER_ROOM,
         roomIdleTtlMinutes: Math.round(LIMITS.ROOM_IDLE_TTL_MS / 60_000),
         roomMaxLifetimeMinutes: Math.round(LIMITS.MAX_ROOM_LIFETIME_MS / 60_000),
+        accessGateEnabled: gateStatus.gateEnabled,
+        teacherAuthenticated: gateStatus.authenticated,
       };
       return jsonResponse(cfg, 200, LOCKED_SUBROUTE_NOINDEX);
     }
 
-    // Create Live Room (Host) — protected by same-origin + IP burst limiter + Turnstile
+    // Create Live Room (Host) — protected by teacher gate (when enabled) + same-origin + IP burst limiter + Turnstile
     if (url.pathname === '/api/rooms' && request.method === 'POST') {
+      const gateDenial = await guardTeacherApiRequest(request, env);
+      if (gateDenial) return gateDenial;
+
       if (!checkSameOrigin(request)) {
         return jsonResponse(
           { code: 'bad_origin', message: 'Nguồn yêu cầu không hợp lệ.' },
@@ -234,6 +263,9 @@ export default {
     // Authenticated HTTP room close & wipe: POST /api/rooms/:pin/close
     const closeMatch = /^\/api\/rooms\/(\d{6})\/close$/.exec(url.pathname);
     if (closeMatch && request.method === 'POST') {
+      const gateDenial = await guardTeacherApiRequest(request, env);
+      if (gateDenial) return gateDenial;
+
       if (!checkSameOrigin(request)) {
         return jsonResponse(
           { code: 'bad_origin', message: 'Nguồn yêu cầu không hợp lệ.' },
@@ -369,10 +401,26 @@ export default {
       });
     }
 
-    return handleSeoOrSpaRequest(request, {
+    // Guard teacher pages (/, /index.html, /soan, /offline, /phong/:pin) while leaving student /vao & /join open
+    const pageGateDenial = await guardTeacherPageRequest(request, env);
+    if (pageGateDenial) return pageGateDenial;
+
+    const seoRes = await handleSeoOrSpaRequest(request, {
       robotsNoindex: noindex,
       // Request `/` on ASSETS so default auto-trailing-slash returns dist/index.html (200) rather than 307
       fetchRootHtml: (origin) => env.ASSETS.fetch(new Request(new URL('/', origin), { method: 'GET' })),
     });
+
+    if (gateEnabled && isTeacherProtectedPagePath(url.pathname)) {
+      const privateHeaders = new Headers(seoRes.headers);
+      privateHeaders.set('Cache-Control', 'private, no-store');
+      return new Response(seoRes.body, {
+        status: seoRes.status,
+        statusText: seoRes.statusText,
+        headers: privateHeaders,
+      });
+    }
+
+    return seoRes;
   },
 } satisfies ExportedHandler<Env>;

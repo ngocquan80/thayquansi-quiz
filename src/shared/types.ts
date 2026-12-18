@@ -279,4 +279,6 @@ export interface AppPublicConfig {
   maxPlayersPerRoom: number;
   roomIdleTtlMinutes: number;
   roomMaxLifetimeMinutes?: number;
+  accessGateEnabled?: boolean;
+  teacherAuthenticated?: boolean;
 }

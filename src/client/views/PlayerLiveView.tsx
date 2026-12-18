@@ -24,10 +24,11 @@ import {
 
 interface PlayerLiveViewProps {
   initialPin: string;
+  teacherLocked?: boolean;
   onExit: () => void;
 }
 
-export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
+export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: PlayerLiveViewProps) {
   const [pin, setPin] = useState(initialPin.replace(/\D/g, '').slice(0, 6));
   const [roomInfo, setRoomInfo] = useState<{
     checked: boolean;
@@ -358,6 +359,19 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
     }, 6000);
   };
 
+  const handleResetToPinEntry = () => {
+    endedRef.current = false;
+    setEndedMsg('');
+    setSession(null);
+    setState(null);
+    setPin('');
+    setJoinErr('');
+    setRoomInfo({ checked: false, exists: false });
+    if (window.location.pathname !== '/vao' || window.location.search) {
+      window.history.replaceState(null, '', '/vao');
+    }
+  };
+
   if (endedMsg) {
     return (
       <div className="player-shell">
@@ -365,8 +379,12 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
           <div className="card player-card stack-md center-text">
             <h1>Phiên chơi đã kết thúc</h1>
             <p className="lead">{endedMsg}</p>
-            <button type="button" className="btn btn-primary btn-lg btn-block" onClick={onExit}>
-              Về trang chủ
+            <button
+              type="button"
+              className="btn btn-primary btn-lg btn-block"
+              onClick={teacherLocked ? handleResetToPinEntry : onExit}
+            >
+              {teacherLocked ? 'Vào phòng khác' : 'Về trang chủ'}
             </button>
           </div>
         </main>
@@ -380,7 +398,7 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
         <main id="main-content" tabIndex={-1} className="player-main">
           <form className="card player-card stack-md" onSubmit={handleJoin} noValidate>
           <button type="button" className="btn btn-ghost btn-sm self-start" onClick={onExit}>
-            ← Trang chủ
+            {teacherLocked ? '← Đăng nhập Giáo viên' : '← Trang chủ'}
           </button>
           <h1>Vào phòng chơi</h1>
           <div className="stack-xs">
@@ -796,10 +814,14 @@ export function PlayerLiveView({ initialPin, onExit }: PlayerLiveViewProps) {
             className="btn btn-primary btn-lg btn-block"
             onClick={() => {
               clearPlayerSession(session.pin);
-              onExit();
+              if (teacherLocked) {
+                handleResetToPinEntry();
+              } else {
+                onExit();
+              }
             }}
           >
-            Thoát về trang chủ
+            {teacherLocked ? 'Vào phòng khác' : 'Thoát về trang chủ'}
           </button>
         </div>
       )}
