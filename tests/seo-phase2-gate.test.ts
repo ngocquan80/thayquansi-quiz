@@ -24,9 +24,9 @@ const FORBIDDEN_DUAL_TITLE_RE =
 
 describe('Phase 2 SEO & Compliance Gate Contract (5 Hard Conditions)', () => {
   it('Condition 1: index.html has semantic landing HTML, canonical, OG 1200x630, Brand Lock, and valid JSON-LD', () => {
-    // Default fail-closed robots meta + preserved theme_color
+    // Default fail-closed robots meta + Drafting Paper v3 Blueprint Ink theme_color
     expect(indexHtmlRaw).toContain('<meta name="robots" content="noindex, nofollow" />');
-    expect(indexHtmlRaw).toContain('<meta name="theme-color" content="#1E3A5F" />');
+    expect(indexHtmlRaw).toContain('<meta name="theme-color" content="#124E96" />');
 
     // Canonical & Open Graph
     expect(indexHtmlRaw).toContain('<link rel="canonical" href="https://quiz.thayquansi.id.vn/" />');

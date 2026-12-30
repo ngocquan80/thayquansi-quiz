@@ -14,41 +14,42 @@ function escapeHtml(value: string): string {
 const GATE_INLINE_CSS = `
 :root {
   --paper: #faf8f4;
-  --paper-alt: #f3efe6;
+  --paper-alt: #f3efe7;
   --surface: #ffffff;
-  --ink: #1e3a5f;
-  --ink-dark: #132742;
-  --accent: #a63d2f;
-  --accent-dark: #852e23;
-  --text: #1c2630;
-  --muted: #4b5968;
-  --line: #d9d1c3;
-  --input-border: #6e6659;
-  --ok-bg: #e7f5ed;
-  --ok-fg: #0f4c2f;
-  --ok-line: #166b43;
-  --err-bg: #fdecec;
-  --err-fg: #7a181d;
-  --err-line: #b8292f;
+  --heading: #18202b;
+  --text: #343d4b;
+  --muted: #555f6e;
+  --line: #dfdcd4;
+  --input-border: #767066;
+  --ink: #124e96;
+  --ink-dark: #0b3970;
+  --focus-ring: #1b66c9;
+  --accent: #6e5423;
+  --accent-dark: #523e18;
+  --ok-bg: #eaf4f4;
+  --ok-fg: #0d5f66;
+  --ok-line: #85ced1;
+  --err-bg: #f5efe3;
+  --err-fg: #523e18;
+  --err-line: #cfc1a3;
 }
 *, *::before, *::after { box-sizing: border-box; }
 html, body {
   margin: 0;
   padding: 0;
   min-height: 100%;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 1.55;
+  font-family: 'Be Vietnam Pro', sans-serif;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.65;
   color: var(--text);
   background-color: var(--paper);
-  background-image:
-    linear-gradient(to right, rgba(30, 58, 95, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(30, 58, 95, 0.04) 1px, transparent 1px);
-  background-size: 28px 28px;
 }
+strong, b { font-weight: 400; }
+em { font-style: normal; }
 a { color: var(--ink); text-underline-offset: 3px; }
 a:focus-visible, button:focus-visible, input:focus-visible {
-  outline: 3px solid var(--ink);
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .gate-shell {
@@ -75,16 +76,16 @@ a:focus-visible, button:focus-visible, input:focus-visible {
 .gate-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 26px 24px;
-  box-shadow: 0 4px 18px rgba(24, 39, 64, 0.06);
+  border-radius: 10px;
+  padding: 24px;
+  box-shadow: 0 2px 10px rgba(24, 32, 43, 0.055);
 }
 .gate-card-student {
-  background: #fffdf9;
-  border-top: 4px solid var(--accent);
+  background: var(--surface);
+  border-top: 2px solid var(--accent);
 }
 .gate-card-teacher {
-  border-top: 4px solid var(--ink);
+  border-top: 2px solid var(--ink);
 }
 .brand-row {
   display: flex;
@@ -99,10 +100,8 @@ a:focus-visible, button:focus-visible, input:focus-visible {
 }
 .eyebrow {
   margin: 0 0 8px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 1rem;
+  font-weight: 400;
   color: var(--ink);
 }
 .eyebrow-flush {
@@ -112,34 +111,35 @@ a:focus-visible, button:focus-visible, input:focus-visible {
   color: var(--accent);
 }
 h1, h2 {
-  font-family: Georgia, 'Times New Roman', serif;
-  color: var(--ink);
+  font-family: 'Lora', serif;
+  font-weight: 700;
+  color: var(--heading);
   margin: 0 0 10px;
   line-height: 1.25;
 }
-h1 { font-size: clamp(1.38rem, 2.5vw, 1.72rem); }
-h2 { font-size: clamp(1.18rem, 2vw, 1.38rem); }
+h1 { font-size: clamp(1.5rem, 3vw, 2.1rem); }
+h2 { font-size: 1.5rem; }
 .gate-lead {
   margin: 0 0 18px;
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 1rem;
 }
 .gate-alert {
   margin: 0 0 16px;
   padding: 12px 14px;
-  border-radius: 10px;
-  font-size: 0.93rem;
-  font-weight: 600;
+  border-radius: 6px;
+  font-size: 1rem;
+  font-weight: 400;
 }
 .gate-alert-error {
   background: var(--err-bg);
   color: var(--err-fg);
-  border: 1.5px solid var(--err-line);
+  border: 1px solid var(--err-line);
 }
 .gate-alert-ok {
   background: var(--ok-bg);
   color: var(--ok-fg);
-  border: 1.5px solid var(--ok-line);
+  border: 1px solid var(--ok-line);
 }
 .gate-form {
   display: flex;
@@ -152,8 +152,8 @@ h2 { font-size: clamp(1.18rem, 2vw, 1.38rem); }
   gap: 6px;
 }
 label {
-  font-weight: 700;
-  font-size: 0.93rem;
+  font-weight: 400;
+  font-size: 1rem;
   color: var(--text);
 }
 input[type="password"], input[type="text"] {
@@ -161,15 +161,15 @@ input[type="password"], input[type="text"] {
   min-height: 48px;
   padding: 10px 14px;
   border: 1.5px solid var(--input-border);
-  border-radius: 10px;
+  border-radius: 6px;
   background: #ffffff;
   color: var(--text);
   font-family: inherit;
   font-size: 1rem;
 }
 .pin-input {
-  font-size: 1.3rem;
-  font-weight: 700;
+  font-size: 1.25rem;
+  font-weight: 400;
   letter-spacing: 0.16em;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -182,12 +182,13 @@ input[type="password"], input[type="text"] {
   min-height: 48px;
   padding: 11px 16px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   font-family: inherit;
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 400;
   text-decoration: none;
   cursor: pointer;
+  transition: background-color 160ms ease;
 }
 .btn-primary {
   background: var(--ink);
@@ -201,7 +202,7 @@ input[type="password"], input[type="text"] {
 .btn-accent:hover { background: var(--accent-dark); }
 .gate-link-row {
   margin-top: 12px;
-  font-size: 0.9rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 .gate-foot {
@@ -209,7 +210,7 @@ input[type="password"], input[type="text"] {
   max-width: 920px;
   margin: 18px auto 0;
   text-align: center;
-  font-size: 0.86rem;
+  font-size: 1rem;
   color: var(--muted);
 }
 .gate-foot-narrow {
@@ -217,12 +218,11 @@ input[type="password"], input[type="text"] {
   text-align: left;
 }
 code {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.9em;
-  background: var(--paper-alt);
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
+  font-family: inherit;
+  font-size: inherit;
+  background: transparent;
+  padding: 0;
+  border: 0;
 }
 @media (max-width: 780px) {
   .gate-grid {
@@ -231,6 +231,9 @@ code {
   .gate-card {
     padding: 20px 16px;
   }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
 }
 `.trim();
 

@@ -12,9 +12,13 @@ import offlineRaw from '../src/client/views/OfflineClassroomView.tsx?raw';
 import playerRaw from '../src/client/views/PlayerLiveView.tsx?raw';
 import wafGuideRaw from '../docs/CLOUDFLARE-WAF-GUIDE.md?raw';
 import { createLiveRoom, joinLiveRoom } from '../src/client/lib/api';
+import { buildStandalonePracticeHtml } from '../src/client/lib/offline-html';
+import { ANSWER_TILE_THEMES } from '../src/shared/palette';
 import { DEFAULT_ROOM_SETTINGS, type QuizDeck } from '../src/shared/types';
+import { renderLoginPageHtml } from '../src/worker/login-page';
 
 const stylesRaw = fs.readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
+const faviconRaw = fs.readFileSync(new URL('../public/favicon.svg', import.meta.url), 'utf8');
 
 function hexLuminance(hex: string): number {
   const clean = hex.replace('#', '');
@@ -236,5 +240,36 @@ describe('Wave 3 (P2) mobile, WCAG 2.2 AA & WAF regressions', () => {
       status: 403,
       code: 'waf_challenge',
     });
+  });
+
+  it('#17 Drafting Paper & Blueprint Ink v3 parity: 0% UI red, WCAG AAA tile contrast, Lora+BeVietnamPro, clean SVG & login gate', () => {
+    const forbiddenReds = ['#b8292f', '#992026', '#e05a47', '#a63d2f', '#fdecec', '#7a181d', '#9e4726', '#b91c1c', '#dc2626', '#ef4444'];
+    // 1. Answer tile palette A-F: >= 7.0:1 AAA and 0% red
+    for (const tile of ANSWER_TILE_THEMES) {
+      expect(contrastRatio(tile.bg, tile.fg), `${tile.letter} ${tile.bg}`).toBeGreaterThanOrEqual(7.0);
+      expect(contrastRatio(tile.bgHover, tile.fg), `${tile.letter} hover ${tile.bgHover}`).toBeGreaterThanOrEqual(7.0);
+      expect(forbiddenReds).not.toContain(tile.bg.toLowerCase());
+    }
+    // 2. Favicon SVG: Drafting Paper v3 Blueprint Ink #124E96, 0% red
+    expect(faviconRaw).toContain('#124E96');
+    for (const red of forbiddenReds) {
+      expect(faviconRaw.toLowerCase()).not.toContain(red);
+    }
+    // 3. Stage question heading uses Lora serif, answer tiles use 400 weight
+    const qTextBody = extractRuleBody(stylesRaw, /(?:^|\n)\.stage-question-text\s*\{([^}]*)\}/);
+    expect(qTextBody).toContain('font-family: var(--font-serif);');
+    const ansTileBody = extractRuleBody(stylesRaw, /(?:^|\n)\.answer-tile\s*\{([^}]*)\}/);
+    expect(ansTileBody).toContain('font-weight: 400;');
+    // 4. Standalone offline HTML & login gate: 0% red, 0% Georgia
+    const offlineHtml = buildStandalonePracticeHtml(sampleDeck);
+    const loginHtml = renderLoginPageHtml({ nextPath: '/', errorMessage: 'Sai mật khẩu' });
+    for (const red of forbiddenReds) {
+      expect(offlineHtml.toLowerCase()).not.toContain(red);
+      expect(loginHtml.toLowerCase()).not.toContain(red);
+    }
+    expect(loginHtml).not.toContain('Georgia');
+    expect(loginHtml).not.toContain('text-transform: uppercase');
+    expect(loginHtml).toContain('#124e96');
+    expect(loginHtml).toContain('#6e5423');
   });
 });

@@ -791,10 +791,10 @@ select:focus-visible {
   color: #ffffff;
 }
 
-.s0 { background: var(--accent); }
-.s1 { background: var(--ink); }
-.s2 { background: var(--ok-fg); }
-.s3 { background: var(--ink-dark); }
+.s0 { background: var(--ink); }
+.s1 { background: var(--ok-fg); }
+.s2 { background: var(--accent); }
+.s3 { background: var(--text); }
 
 .deck-grid {
   display: grid;
@@ -1225,7 +1225,7 @@ select:focus-visible {
 .pin-tag {
   background: var(--ink);
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.08em;
   padding: 6px 12px;
   border-radius: var(--radius-sm);
@@ -1282,6 +1282,7 @@ select:focus-visible {
 .timer-box {
   background: var(--ink);
   color: #ffffff;
+  font-family: var(--font-serif);
   font-size: 1.5rem;
   font-weight: 700;
   padding: 6px 18px;
@@ -1391,15 +1392,16 @@ select:focus-visible {
   background: var(--err-bg);
 }
 
-/* Projector Question & Answer Tiles */
+/* Projector Question & Answer Tiles (Drafting Paper & Blueprint Ink v3) */
 .stage-question-card {
   padding: clamp(18px, 3vw, 32px);
   text-align: center;
-  border-width: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
 }
 
 .stage-question-text {
-  font-family: var(--font-body);
+  font-family: var(--font-serif);
   font-size: clamp(1.5rem, 3.2vw, 2.25rem);
   font-weight: 700;
   color: var(--heading);
@@ -1433,17 +1435,17 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 82px;
+  min-height: 80px;
   padding: 16px 20px;
-  border-radius: var(--radius);
-  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid transparent;
   font-family: var(--font-body);
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 400;
   text-align: left;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(24, 32, 43, 0.14);
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  box-shadow: 0 2px 6px rgba(24, 32, 43, 0.12);
+  transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
 }
 
 .answer-tile-static {
@@ -1451,7 +1453,7 @@ select:focus-visible {
 }
 
 .tile-sym {
-  font-size: 1.5rem;
+  font-size: 1.25rem;
   line-height: 1;
   flex: 0 0 auto;
 }
@@ -1466,7 +1468,7 @@ select:focus-visible {
   color: var(--ok-fg);
   padding: 4px 10px;
   border-radius: var(--radius-sm);
-  font-weight: 700;
+  font-weight: 400;
   white-space: nowrap;
 }
 
@@ -1594,7 +1596,7 @@ select:focus-visible {
 }
 
 .rank-num {
-  font-weight: 700;
+  font-weight: 400;
   color: var(--ink);
   min-width: 34px;
 }
@@ -1784,7 +1786,7 @@ select:focus-visible {
 .player-score-tag {
   background: var(--ink);
   color: #ffffff;
-  font-weight: 700;
+  font-weight: 400;
   padding: 4px 12px;
   border-radius: var(--radius-sm);
   font-variant-numeric: tabular-nums;
@@ -1826,15 +1828,15 @@ select:focus-visible {
   gap: 12px;
   min-height: 74px;
   padding: 14px 16px;
-  border-radius: var(--radius);
-  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid transparent;
   font-family: var(--font-body);
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 400;
   text-align: left;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(24, 32, 43, 0.14);
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  box-shadow: 0 2px 6px rgba(24, 32, 43, 0.12);
+  transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
 }
 
 .player-tile:disabled {

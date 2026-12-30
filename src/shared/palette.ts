@@ -11,16 +11,17 @@ export interface AnswerTileTheme {
 }
 
 /**
- * High-contrast answer tile palette (every bg/fg pair verified >= 6.1:1 WCAG AA/AAA).
- * Paired with fixed geometric shapes so faded projectors and color-vision deficiency stay crisp.
+ * Drafting Paper & Blueprint Ink v3 high-contrast answer tile palette.
+ * 0% UI red, 0% pure black; every bg/fg pair verified >= 7.11:1 (WCAG 2.2 AAA)
+ * and paired with fixed geometric shapes for faded projectors & color-vision deficiency.
  */
 export const ANSWER_TILE_THEMES: readonly AnswerTileTheme[] = [
-  { letter: 'A', symbol: '▲', symbolName: 'Tam giác', bg: '#B8292F', bgHover: '#992026', fg: '#FFFFFF' },
-  { letter: 'B', symbol: '◆', symbolName: 'Hình thoi', bg: '#155799', bgHover: '#0F4378', fg: '#FFFFFF' },
-  { letter: 'C', symbol: '●', symbolName: 'Hình tròn', bg: '#8A5300', bgHover: '#6F4200', fg: '#FFFFFF' },
-  { letter: 'D', symbol: '■', symbolName: 'Hình vuông', bg: '#166B43', bgHover: '#105334', fg: '#FFFFFF' },
-  { letter: 'E', symbol: '★', symbolName: 'Ngôi sao', bg: '#5B2E90', bgHover: '#482274', fg: '#FFFFFF' },
-  { letter: 'F', symbol: '✚', symbolName: 'Dấu cộng', bg: '#0F6270', bgHover: '#0B4C57', fg: '#FFFFFF' },
+  { letter: 'A', symbol: '▲', symbolName: 'Tam giác', bg: '#124E96', bgHover: '#0B3970', fg: '#FFFFFF' },
+  { letter: 'B', symbol: '◆', symbolName: 'Hình thoi', bg: '#0D5F66', bgHover: '#09474D', fg: '#FFFFFF' },
+  { letter: 'C', symbol: '●', symbolName: 'Hình tròn', bg: '#6E5423', bgHover: '#523E18', fg: '#FFFFFF' },
+  { letter: 'D', symbol: '■', symbolName: 'Hình vuông', bg: '#343D4B', bgHover: '#18202B', fg: '#FFFFFF' },
+  { letter: 'E', symbol: '★', symbolName: 'Ngôi sao', bg: '#0B3970', bgHover: '#07274E', fg: '#FFFFFF' },
+  { letter: 'F', symbol: '✚', symbolName: 'Dấu cộng', bg: '#523E18', bgHover: '#3D2E11', fg: '#FFFFFF' },
 ] as const;
 
 export function getTileTheme(index: number): AnswerTileTheme {
