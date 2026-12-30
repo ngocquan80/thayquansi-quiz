@@ -60,8 +60,10 @@ export function HomeView({
           <h1>Tạo trò chơi trắc nghiệm lớp học trong 1 phút</h1>
           <p className="lead">
             Dán câu hỏi từ Word/AI, nhập Excel hoặc mở tệp <code>.cqa</code> của ClassQuiz,
-            chiếu mã PIN/QR cho tối đa <strong>60 học sinh</strong> chơi trực tiếp. Không cần đăng ký tài khoản,
-            phòng tự xóa khi đóng hoặc sau 2 giờ không hoạt động (tối đa 4 giờ).
+            chiếu mã PIN/QR cho tối đa <strong>60 học sinh</strong> chơi trực tiếp.
+            <span className="hero-lead-extra">
+              {' '}Không cần đăng ký tài khoản, phòng tự xóa khi đóng hoặc sau 2 giờ không hoạt động (tối đa 4 giờ).
+            </span>
           </p>
           <div className="btn-row">
             <button type="button" className="btn btn-primary btn-lg" onClick={onCreateQuickPaste}>
@@ -145,13 +147,13 @@ export function HomeView({
         </form>
       </section>
 
-      {/* Teacher's Local Decks (IndexedDB) */}
+      {/* Teacher's Local Decks */}
       <section className="stack-sm" aria-labelledby="local-decks-heading">
         <div className="section-head">
           <div>
             <h2 id="local-decks-heading">Kho đề trên máy thầy/cô ({localDecks.length})</h2>
             <p className="muted">
-              Lưu cục bộ trong trình duyệt máy này (<code>IndexedDB</code>), chưa gửi lên mạng. Nên bấm{' '}
+              Lưu cục bộ ngay trên trình duyệt máy này, chưa gửi lên mạng. Nên bấm{' '}
               <strong>Tải .cqa</strong> để cất bản dự phòng sang USB/Google Drive.
             </p>
           </div>

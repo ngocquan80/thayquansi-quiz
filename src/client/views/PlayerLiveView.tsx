@@ -396,28 +396,53 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
     return (
       <div className="player-shell">
         <main id="main-content" tabIndex={-1} className="player-main">
-          <form className="card player-card stack-md" onSubmit={handleJoin} noValidate>
-          <button type="button" className="btn btn-ghost btn-sm self-start" onClick={onExit}>
-            {teacherLocked ? '← Đăng nhập Giáo viên' : '← Trang chủ'}
-          </button>
-          <h1>Vào phòng chơi</h1>
-          <div className="stack-xs">
-            <label htmlFor="p-pin" className="field-label">
-              Mã PIN (6 chữ số)
-            </label>
-            <input
-              id="p-pin"
-              type="text"
-              inputMode="numeric"
-              className="input input-pin"
-              maxLength={6}
-              placeholder="123456"
-              value={pin}
-              onChange={(e) => {
-                setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
-                setJoinErr('');
-              }}
-            />
+          <form className="card player-card player-join-form stack-md" onSubmit={handleJoin} noValidate>
+          <div className="player-join-head">
+            <button type="button" className="btn btn-ghost btn-sm self-start" onClick={onExit}>
+              {teacherLocked ? '← Đăng nhập Giáo viên' : '← Trang chủ'}
+            </button>
+            <h1>Vào phòng chơi</h1>
+          </div>
+          <div className="player-join-fields">
+            <div className="stack-xs">
+              <label htmlFor="p-pin" className="field-label">
+                Mã PIN (6 chữ số)
+              </label>
+              <input
+                id="p-pin"
+                type="text"
+                inputMode="numeric"
+                className="input input-pin"
+                maxLength={6}
+                placeholder="123456"
+                value={pin}
+                onChange={(e) => {
+                  setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  setJoinErr('');
+                }}
+              />
+            </div>
+
+            <div className="stack-xs">
+              <label htmlFor="p-name" className="field-label">
+                {roomInfo.askStudentCode ? 'Số thứ tự + Tên gọi (theo gợi ý GV)' : 'Tên gọi hoặc biệt danh'}
+              </label>
+              <input
+                id="p-name"
+                type="text"
+                className="input input-lg"
+                maxLength={LIMITS.MAX_NAME_LENGTH}
+                placeholder={roomInfo.askStudentCode ? 'Ví dụ: 12 - Minh Anh' : 'Ví dụ: Minh Anh, Mèo Cam...'}
+                value={nameInput}
+                onChange={(e) => {
+                  setNameInput(e.target.value);
+                  setJoinErr('');
+                }}
+              />
+              <p className="hint-small player-join-hint">
+                Không cần email hay tài khoản. Tên chỉ hiển thị tạm trong ca chơi và tự xóa khi đóng phòng.
+              </p>
+            </div>
           </div>
 
           {roomInfo.checked && roomInfo.exists && (
@@ -445,27 +470,6 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
             pin.length === 6 && (
               <div className="alert alert-err">Không tìm thấy phòng {pin} (hoặc phòng đã tự xóa).</div>
             )}
-
-          <div className="stack-xs">
-            <label htmlFor="p-name" className="field-label">
-              {roomInfo.askStudentCode ? 'Số thứ tự + Tên gọi (theo gợi ý GV)' : 'Tên gọi hoặc biệt danh'}
-            </label>
-            <input
-              id="p-name"
-              type="text"
-              className="input input-lg"
-              maxLength={LIMITS.MAX_NAME_LENGTH}
-              placeholder={roomInfo.askStudentCode ? 'Ví dụ: 12 - Minh Anh' : 'Ví dụ: Minh Anh, Mèo Cam...'}
-              value={nameInput}
-              onChange={(e) => {
-                setNameInput(e.target.value);
-                setJoinErr('');
-              }}
-            />
-            <p className="hint-small">
-              Không cần email hay tài khoản. Tên chỉ hiển thị tạm trong ca chơi và tự xóa khi đóng phòng.
-            </p>
-          </div>
 
           {joinErr && (
             <div className="alert alert-err" role="alert">

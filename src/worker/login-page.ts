@@ -12,6 +12,54 @@ function escapeHtml(value: string): string {
 }
 
 const GATE_INLINE_CSS = `
+@font-face {
+  font-family: 'Lora';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/lora-vietnamese-700-normal.woff2') format('woff2');
+  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
+}
+@font-face {
+  font-family: 'Lora';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/lora-latin-ext-700-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Lora';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/lora-latin-700-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/be-vietnam-pro-vietnamese-400-normal.woff2') format('woff2');
+  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/be-vietnam-pro-latin-ext-400-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Be Vietnam Pro';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/be-vietnam-pro-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
 :root {
   --paper: #faf8f4;
   --paper-alt: #f3efe7;
@@ -41,7 +89,7 @@ html, body {
   font-family: 'Be Vietnam Pro', sans-serif;
   font-size: 1rem;
   font-weight: 400;
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--text);
   background-color: var(--paper);
 }
@@ -53,11 +101,11 @@ a:focus-visible, button:focus-visible, input:focus-visible {
   outline-offset: 2px;
 }
 .gate-shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 24px 16px;
+  padding: 20px 16px;
 }
 .gate-grid {
   width: 100%;
@@ -91,7 +139,7 @@ a:focus-visible, button:focus-visible, input:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .brand-row img {
   width: 30px;
@@ -120,13 +168,13 @@ h1, h2 {
 h1 { font-size: clamp(1.5rem, 3vw, 2.1rem); }
 h2 { font-size: 1.5rem; }
 .gate-lead {
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   color: var(--muted);
   font-size: 1rem;
 }
 .gate-alert {
-  margin: 0 0 16px;
-  padding: 12px 14px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
   border-radius: 6px;
   font-size: 1rem;
   font-weight: 400;
@@ -144,7 +192,7 @@ h2 { font-size: 1.5rem; }
 .gate-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 .field-group {
   display: flex;
@@ -158,8 +206,8 @@ label {
 }
 input[type="password"], input[type="text"] {
   width: 100%;
-  min-height: 48px;
-  padding: 10px 14px;
+  min-height: 46px;
+  padding: 8px 14px;
   border: 1.5px solid var(--input-border);
   border-radius: 6px;
   background: #ffffff;
@@ -168,7 +216,7 @@ input[type="password"], input[type="text"] {
   font-size: 1rem;
 }
 .pin-input {
-  font-size: 1.25rem;
+  font-size: 1.5rem;
   font-weight: 400;
   letter-spacing: 0.16em;
   text-align: center;
@@ -179,8 +227,8 @@ input[type="password"], input[type="text"] {
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 48px;
-  padding: 11px 16px;
+  min-height: 46px;
+  padding: 10px 16px;
   border: 0;
   border-radius: 6px;
   font-family: inherit;
@@ -201,14 +249,14 @@ input[type="password"], input[type="text"] {
 }
 .btn-accent:hover { background: var(--accent-dark); }
 .gate-link-row {
-  margin-top: 12px;
+  margin-top: 10px;
   font-size: 1rem;
   color: var(--muted);
 }
 .gate-foot {
   width: 100%;
   max-width: 920px;
-  margin: 18px auto 0;
+  margin: 16px auto 0;
   text-align: center;
   font-size: 1rem;
   color: var(--muted);
@@ -219,17 +267,90 @@ input[type="password"], input[type="text"] {
 }
 code {
   font-family: inherit;
-  font-size: inherit;
   background: transparent;
   padding: 0;
   border: 0;
 }
-@media (max-width: 780px) {
+@media (max-width: 780px) and (min-height: 461px) {
+  .gate-shell {
+    justify-content: flex-start;
+    padding: 10px 12px;
+  }
   .gate-grid {
     grid-template-columns: 1fr;
+    gap: 10px;
   }
   .gate-card {
-    padding: 20px 16px;
+    padding: 10px 12px;
+  }
+  .brand-row {
+    margin-bottom: 4px;
+  }
+  h1, h2 {
+    font-size: 1.5rem;
+    margin-bottom: 4px;
+  }
+  .gate-lead,
+  .gate-link-row,
+  .gate-foot-extra {
+    display: none;
+  }
+  .gate-alert {
+    margin-bottom: 6px;
+    padding: 6px 10px;
+  }
+  .gate-form {
+    gap: 6px;
+  }
+  .field-group {
+    gap: 4px;
+  }
+  input[type="password"], input[type="text"], .btn {
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+  .gate-foot {
+    margin-top: 8px;
+    line-height: 1.3;
+  }
+}
+@media (max-height: 460px) {
+  .gate-shell {
+    justify-content: flex-start;
+    padding: 8px 12px;
+  }
+  .gate-grid {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    gap: 10px;
+  }
+  .gate-card {
+    padding: 10px 14px;
+  }
+  .brand-row {
+    margin-bottom: 6px;
+  }
+  h1, h2 {
+    font-size: 1.5rem;
+    margin-bottom: 6px;
+  }
+  .gate-lead,
+  .gate-link-row,
+  .gate-foot {
+    display: none;
+  }
+  .gate-alert {
+    margin-bottom: 8px;
+    padding: 6px 10px;
+  }
+  .gate-form {
+    gap: 8px;
+  }
+  .field-group {
+    gap: 4px;
+  }
+  input[type="password"], input[type="text"], .btn {
+    min-height: 44px;
+    padding: 6px 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -322,7 +443,7 @@ export function renderLoginPageHtml(opts: {
     </div>
 
     <p class="gate-foot">
-      Trang này chặn công cụ tìm kiếm (<code>noindex</code>) và không lưu dữ liệu cá nhân. Xem học liệu công khai tại
+      <span class="gate-foot-extra">Trang này chặn công cụ tìm kiếm (<code>noindex</code>) và không lưu dữ liệu cá nhân. Xem học liệu công khai tại </span>
       <a href="https://thayquansi.id.vn/" rel="noopener noreferrer">thayquansi.id.vn</a>.
     </p>
   </main>

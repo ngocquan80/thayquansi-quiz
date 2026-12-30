@@ -26,7 +26,7 @@ const TEACHER_STATIC_PAGES = new Set(['/', '/index.html', '/soan', '/soan/', '/o
 const TEACHER_HOST_ROOM_RE = /^\/phong\/\d{6}\/?$/;
 
 const GATE_PAGE_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 const textEncoder = new TextEncoder();
 

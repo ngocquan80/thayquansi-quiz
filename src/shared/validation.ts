@@ -5,6 +5,7 @@ import { parseDataImageUrl } from './cqa';
 import {
   DEFAULT_ROOM_SETTINGS,
   LIMITS,
+  QUESTION_TYPE_SHORT_LABELS,
   SUPPORTED_QUESTION_TYPES,
   type ABCDAnswer,
   type OrderAnswer,
@@ -451,12 +452,12 @@ export function findDeckAnswerKeyIssues(questions: readonly QuizQuestion[]): Dec
       if (rightCount === 0) {
         issues.push({
           index: idx,
-          message: `Câu ${idx + 1} (${q.type}): chưa chọn đáp án đúng.`,
+          message: `Câu ${idx + 1} (${QUESTION_TYPE_SHORT_LABELS[q.type]}): chưa chọn đáp án đúng.`,
         });
       } else if (q.type === 'ABCD' && rightCount > 1) {
         issues.push({
           index: idx,
-          message: `Câu ${idx + 1} (ABCD): có ${rightCount} đáp án đúng — chỉ giữ 1 đáp án hoặc đổi sang CHECK.`,
+          message: `Câu ${idx + 1} (1 đáp án): có ${rightCount} đáp án đúng, chỉ giữ 1 đáp án hoặc đổi sang Chọn nhiều.`,
         });
       }
     } else if (q.type === 'TEXT') {
@@ -464,7 +465,7 @@ export function findDeckAnswerKeyIssues(questions: readonly QuizQuestion[]): Dec
       if (opts.length === 0) {
         issues.push({
           index: idx,
-          message: `Câu ${idx + 1} (TEXT): chưa nhập đáp án đúng được chấp nhận.`,
+          message: `Câu ${idx + 1} (Điền ngắn): chưa nhập đáp án đúng được chấp nhận.`,
         });
       }
     }

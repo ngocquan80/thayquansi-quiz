@@ -10,6 +10,7 @@ import homeRaw from '../src/client/views/HomeView.tsx?raw';
 import hostRaw from '../src/client/views/HostLiveView.tsx?raw';
 import offlineRaw from '../src/client/views/OfflineClassroomView.tsx?raw';
 import playerRaw from '../src/client/views/PlayerLiveView.tsx?raw';
+import gateRaw from '../src/worker/gate.ts?raw';
 import wafGuideRaw from '../docs/CLOUDFLARE-WAF-GUIDE.md?raw';
 import { createLiveRoom, joinLiveRoom } from '../src/client/lib/api';
 import { buildStandalonePracticeHtml } from '../src/client/lib/offline-html';
@@ -271,5 +272,27 @@ describe('Wave 3 (P2) mobile, WCAG 2.2 AA & WAF regressions', () => {
     expect(loginHtml).not.toContain('text-transform: uppercase');
     expect(loginHtml).toContain('#124e96');
     expect(loginHtml).toContain('#6e5423');
+  });
+
+  it('#18 Gate 1-4 regressions: self-hosted WOFF2 on /login & offline HTML, 100dvh, Vietnamese question-type labels, zero IndexedDB jargon', () => {
+    const offlineHtml = buildStandalonePracticeHtml(sampleDeck);
+    const loginHtml = renderLoginPageHtml({ nextPath: '/', errorMessage: 'Sai mật khẩu' });
+
+    // Self-hosted fonts on /login + matching CSP font-src 'self' + 100dvh
+    expect(gateRaw).toContain("font-src 'self';");
+    expect(loginHtml).toContain('/fonts/lora-vietnamese-700-normal.woff2');
+    expect(loginHtml).toContain('/fonts/be-vietnam-pro-vietnamese-400-normal.woff2');
+    expect(loginHtml).toContain('100dvh');
+    expect(loginHtml).not.toContain('100vh');
+
+    // Embedded base64 WOFF2 fonts & localized question types on standalone offline HTML
+    expect(offlineHtml).toContain('data:font/woff2;base64,');
+    expect(offlineHtml).toContain('Trắc nghiệm (1 đáp án)');
+
+    // Visible UI localizes question types and omits raw IndexedDB jargon
+    expect(offlineRaw).toContain('QUESTION_TYPE_LABELS[currentQ.type]');
+    expect(hostRaw).toContain('QUESTION_TYPE_LABELS[state.currentQuestion.type]');
+    expect(editorRaw).toContain('QUESTION_TYPE_SHORT_LABELS[q.type]');
+    expect(homeRaw).not.toContain('IndexedDB');
   });
 });

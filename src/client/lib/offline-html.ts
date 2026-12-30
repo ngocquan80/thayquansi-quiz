@@ -5,6 +5,7 @@
 import katex from 'katex';
 import { parseDataImageUrl } from '../../shared/cqa';
 import type { ABCDAnswer, QuizDeck, TextAnswer } from '../../shared/types';
+import { STANDALONE_FONT_FACE_CSS } from './standalone-fonts';
 
 function escapeHtmlText(str: string): string {
   return str
@@ -144,46 +145,49 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${escapeHtmlText(deck.title)} | Tự luyện ngoại tuyến</title>
 <style>
+  ${STANDALONE_FONT_FACE_CSS}
   :root{--bg:#FAF8F4;--card:#FFFFFF;--soft:#F3EFE7;--heading:#18202B;--ink:#124E96;--ink-hover:#0B3970;--focus:#1B66C9;--text:#343D4B;--muted:#555F6E;--line:#DFDCD4;--line-strong:#C7C2B7;--ok-bg:#EAF4F4;--ok-line:#85CED1;--ok-fg:#0D5F66;--bronze-bg:#F5EFE3;--bronze-line:#CFC1A3;--bronze:#6E5423;--bronze-ink:#523E18}
   *{box-sizing:border-box}
-  body{margin:0;font-family:"Be Vietnam Pro",sans-serif;font-size:1rem;font-weight:400;background:var(--bg);color:var(--text);line-height:1.65}
-  .wrap{max-width:780px;margin:0 auto;padding:20px 16px 48px}
-  .banner{background:var(--ink);color:#FFFFFF;padding:10px 14px;border-radius:6px;font-size:1rem;margin-bottom:16px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px;box-shadow:0 2px 10px rgba(24,32,43,.05)}
-  h1,h2{font-family:"Lora",serif;font-weight:700;color:var(--heading);margin:0 0 10px;line-height:1.25}
-  h1{font-size:clamp(1.5rem,3.4vw,2rem)}
+  body{margin:0;font-family:"Be Vietnam Pro",sans-serif;font-size:1rem;font-weight:400;background:var(--bg);color:var(--text);line-height:1.55}
+  .wrap{max-width:780px;margin:0 auto;padding:12px 12px 24px}
+  .banner{background:var(--ink);color:#FFFFFF;padding:8px 12px;border-radius:6px;font-size:1rem;margin-bottom:10px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;box-shadow:0 2px 10px rgba(24,32,43,.05)}
+  h1,h2{font-family:"Lora",serif;font-weight:700;color:var(--heading);margin:0 0 8px;line-height:1.25}
+  h1{font-size:clamp(1.35rem,3vw,1.85rem)}
   h2{font-size:1.35rem}
-  .meta{color:var(--muted);font-size:1rem;margin:0 0 14px}
-  .qimg{max-width:100%;max-height:300px;border-radius:10px;border:1px solid var(--line);display:block;margin:12px auto;background:#FFFFFF}
-  .grid{display:grid;grid-template-columns:1fr;gap:10px;margin-top:16px}
+  .meta{color:var(--muted);font-size:1rem;margin:0 0 10px}
+  .qimg{max-width:100%;max-height:220px;border-radius:10px;border:1px solid var(--line);display:block;margin:8px auto;background:#FFFFFF}
+  .grid{display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px}
   @media(min-width:600px){.grid{grid-template-columns:1fr 1fr}}
-  .tile{min-height:56px;border:1.5px solid transparent;border-radius:6px;color:#FFFFFF;font-family:inherit;font-size:1rem;font-weight:400;padding:12px 14px;text-align:left;cursor:pointer;display:flex;gap:10px;align-items:center;transition:opacity 160ms ease,transform 160ms ease}
+  .tile{min-height:48px;border:1.5px solid transparent;border-radius:6px;color:#FFFFFF;font-family:inherit;font-size:1rem;font-weight:400;padding:10px 12px;text-align:left;cursor:pointer;display:flex;gap:10px;align-items:center;transition:opacity 160ms ease,transform 160ms ease}
   .tile:disabled{cursor:default}
   .tile-sym{flex-shrink:0}
   .tile-body{flex:1;min-width:0}
   .tile:focus-visible,.btn:focus-visible,.ord button:focus-visible,.inp:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
   .t0{background:#124E96}.t1{background:#0D5F66}.t2{background:#6E5423}.t3{background:#343D4B}.t4{background:#0B3970}.t5{background:#523E18}
   .tile.dim{opacity:.42}.tile.ok{outline:3px solid var(--ok-fg);outline-offset:2px}.tile.sel{outline:3px solid var(--heading);outline-offset:2px}
-  .btn{min-height:48px;padding:10px 18px;border-radius:6px;border:1px solid var(--ink);background:var(--ink);color:#FFFFFF;font-family:inherit;font-size:1rem;font-weight:400;cursor:pointer;margin-top:14px;transition:background-color 160ms ease}
+  .btn{min-height:44px;padding:8px 16px;border-radius:6px;border:1px solid var(--ink);background:var(--ink);color:#FFFFFF;font-family:inherit;font-size:1rem;font-weight:400;cursor:pointer;margin-top:10px;transition:background-color 160ms ease}
   .btn:hover:not(:disabled){background:var(--ink-hover)}
   .btn:disabled{opacity:.6;cursor:default}
   .btn.sec{background:#FFFFFF;color:var(--ink);border-color:var(--line-strong)}
   .btn.sec:hover:not(:disabled){background:#EDF3FA;border-color:var(--ink)}
-  .inp-label{display:block;font-weight:400;font-size:1rem;color:var(--ink);margin-top:12px}
-  .inp{width:100%;min-height:48px;font-family:inherit;font-size:1rem;padding:10px 14px;border:1.5px solid #767066;border-radius:6px;margin-top:6px;background:#FFFFFF;color:var(--text)}
-  .ord{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-top:8px}
+  .inp-label{display:block;font-weight:400;font-size:1rem;color:var(--ink);margin-top:10px}
+  .inp{width:100%;min-height:46px;font-family:inherit;font-size:1rem;padding:8px 12px;border:1.5px solid #767066;border-radius:6px;margin-top:6px;background:#FFFFFF;color:var(--text)}
+  .ord{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-top:6px}
   .ord-text{flex:1;min-width:0}
   .ord button{min-width:44px;min-height:44px;border-radius:6px;border:1px solid var(--line-strong);background:#FFFFFF;color:var(--ink);font-family:inherit;font-weight:400;font-size:1rem;cursor:pointer;transition:background-color 160ms ease}
   .ord button:hover:not(:disabled){background:#EDF3FA;border-color:var(--ink)}
   .ord button:disabled{opacity:.4;cursor:default}
-  .fb{margin-top:14px;padding:12px 14px;border-radius:6px;font-weight:400;border:1px solid var(--line);background:var(--soft)}
+  .fb{margin-top:10px;padding:10px 12px;border-radius:6px;font-weight:400;border:1px solid var(--line);background:var(--soft)}
   .fb.good{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok-fg)}
   .fb.bad{background:var(--bronze-bg);border-color:var(--bronze-line);color:var(--bronze-ink)}
   .fb.warn{background:var(--bronze-bg);border-color:var(--bronze-line);color:var(--bronze-ink)}
   .katex math{font-size:1.06em}
   .katex annotation{display:none}
-  .math-display{display:block;margin:8px 0;text-align:center}
-  footer{margin-top:24px;font-size:1rem;color:var(--muted);text-align:center}
+  .math-display{display:block;margin:6px 0;text-align:center}
+  footer{margin-top:12px;font-size:1rem;color:var(--muted);text-align:center}
+  @media(max-width:600px){.wrap{padding:6px 10px 12px}.banner{padding:5px 10px;margin-bottom:6px;line-height:1.35}.card{padding:10px 12px}.meta{margin-bottom:6px}.qimg{max-height:130px}h1{font-size:1.35rem;line-height:1.2;margin-bottom:6px}.grid{gap:6px;margin-top:8px}.tile{min-height:44px;padding:7px 10px;line-height:1.3}footer{margin-top:8px;line-height:1.35}}
+  @media(max-height:460px){.wrap{padding:6px 10px 12px}.banner{padding:4px 10px;margin-bottom:6px}.card{padding:10px 14px}.meta{margin-bottom:6px}.qimg{max-height:110px}footer{margin-top:8px}}
   @media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}}
 </style>
 </head>
@@ -197,6 +201,7 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
 <script>
 (function(){
   const DECK = JSON.parse(document.getElementById('quiz-data').textContent);
+  const TYPE_VI = {ABCD:'Trắc nghiệm (1 đáp án)',CHECK:'Chọn nhiều đáp án',TEXT:'Trả lời ngắn',VOTING:'Bình chọn nhanh',ORDER:'Sắp xếp thứ tự'};
   const SYMS = ['▲','◆','●','■','★','✚'];
   const app = document.getElementById('app');
   let idx = -1, score = 0, gradedTotal = 0, locked = false, selectedSet = new Set(), orderArr = [];
@@ -260,7 +265,7 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
       return;
     }
     const q=DECK.questions[idx];
-    app.appendChild(el('div',{class:'meta'},'Câu '+(idx+1)+' / '+DECK.questions.length+' · Dạng: '+q.type));
+    app.appendChild(el('div',{class:'meta'},'Câu '+(idx+1)+' / '+DECK.questions.length+' · '+(TYPE_VI[q.type]||q.type)));
     const qh=el('h1'); appendRich(qh,q.questionRich,q.question); app.appendChild(qh);
     if(q.image && /^data:image\\/(?:jpeg|png|webp|gif);base64,/.test(q.image)){
       app.appendChild(el('img',{class:'qimg',src:q.image,alt:'Hình minh họa câu '+(idx+1)}));

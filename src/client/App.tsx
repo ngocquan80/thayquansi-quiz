@@ -498,7 +498,10 @@ export function App() {
       </a>
       <div className="trust-bar">
         <div className="container trust-bar-inner">
-          <span>Miễn phí 0đ · Không tài khoản · Tự xóa khi đóng phòng (hoặc sau 2 giờ không hoạt động, tối đa 4 giờ)</span>
+          <span className="trust-copy">
+            Miễn phí 0đ · Tự xóa khi đóng phòng
+            <span className="trust-detail"> · Không tài khoản (hoặc sau 2 giờ không hoạt động, tối đa 4 giờ)</span>
+          </span>
           <div className="trust-actions">
             {config.accessGateEnabled && config.teacherAuthenticated && (
               <form
@@ -546,7 +549,7 @@ export function App() {
               className="nav-link"
               onClick={() => navigate({ screen: 'editor', deck: createEmptyDeck(), tab: 'paste' }, '/soan')}
             >
-              Dán đề nhanh
+              Dán <span className="nav-word-extra">đề </span>nhanh
             </button>
             <button
               type="button"

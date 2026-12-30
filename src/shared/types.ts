@@ -23,6 +23,14 @@ export const QUESTION_TYPE_LABELS: Record<QuizQuestionType, string> = {
   ORDER: 'Sắp xếp thứ tự',
 };
 
+export const QUESTION_TYPE_SHORT_LABELS: Record<QuizQuestionType, string> = {
+  ABCD: '1 đáp án',
+  CHECK: 'Chọn nhiều',
+  TEXT: 'Điền ngắn',
+  VOTING: 'Bình chọn',
+  ORDER: 'Sắp xếp',
+};
+
 export interface ABCDAnswer {
   answer: string;
   right: boolean;

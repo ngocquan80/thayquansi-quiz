@@ -7,6 +7,7 @@ import { getTileTheme } from '../../shared/palette';
 import { buildCsvReport } from '../../shared/scoring';
 import {
   LIMITS,
+  QUESTION_TYPE_LABELS,
   type HostCommand,
   type RoomExportPayload,
   type RoomSnapshotForHost,
@@ -475,7 +476,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
           <div className="arena-stage stack-md">
             <div className="arena-status-bar">
               <span className="stage-meta">
-                Câu {state.questionIndex + 1} / {state.totalQuestions} · {state.currentQuestion.type}
+                Câu {state.questionIndex + 1} / {state.totalQuestions} · {QUESTION_TYPE_LABELS[state.currentQuestion.type]}
               </span>
               <span className={`timer-box ${secondsLeft <= 5 ? 'urgent' : ''}`}>
                 {state.pausedRemainingMs !== null ? `⏸ ${secondsLeft}s` : `${secondsLeft}s`}

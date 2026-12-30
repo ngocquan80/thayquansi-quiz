@@ -5,12 +5,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getTileTheme } from '../../shared/palette';
 import { normalizeTextAnswer } from '../../shared/scoring';
-import type {
-  ABCDAnswer,
-  OrderAnswer,
-  QuizDeck,
-  TextAnswer,
-  VotingAnswer,
+import {
+  QUESTION_TYPE_LABELS,
+  QUESTION_TYPE_SHORT_LABELS,
+  type ABCDAnswer,
+  type OrderAnswer,
+  type QuizDeck,
+  type TextAnswer,
+  type VotingAnswer,
 } from '../../shared/types';
 import { MathText } from '../components/MathText';
 import { isSoundMuted, setSoundMuted, soundFx } from '../lib/audio';
@@ -400,7 +402,7 @@ export function OfflineClassroomView({
           <button type="button" className="btn btn-ghost btn-sm" onClick={onExit}>
             ← Thoát
           </button>
-          <span className="meta-tag meta-tag-ink">Ngoại tuyến · 0 server</span>
+          <span className="meta-tag meta-tag-ink arena-offline-tag">Ngoại tuyến · Không cần máy chủ</span>
           <strong className="arena-title-short">{deck.title}</strong>
         </div>
         <div className="btn-row">
@@ -413,7 +415,7 @@ export function OfflineClassroomView({
               loadQuestion(qIdx, 'projector');
             }}
           >
-            Chiếu lớp chia đội
+            Chiếu lớp<span className="nav-word-extra"> chia đội</span>
           </button>
           <button
             type="button"
@@ -426,11 +428,17 @@ export function OfflineClassroomView({
           >
             Tự luyện
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={exportSingleHtml}>
+          <button type="button" className="btn btn-ghost btn-sm arena-export-btn" onClick={exportSingleHtml}>
             Xuất .html Zalo
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={toggleMute}>
-            {muted ? '🔇 Tắt tiếng' : '🔊 Có tiếng'}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm arena-mute-btn"
+            aria-label={muted ? 'Bật tiếng' : 'Tắt tiếng'}
+            onClick={toggleMute}
+          >
+            <span aria-hidden="true">{muted ? '🔇' : '🔊'}</span>
+            <span className="nav-word-extra">{muted ? ' Tắt tiếng' : ' Có tiếng'}</span>
           </button>
         </div>
       </header>
@@ -485,9 +493,14 @@ export function OfflineClassroomView({
           </div>
         ) : (
           <div className="arena-stage stack-md">
-            <div className="arena-status-bar">
+            <div className={`arena-status-bar ${mode === 'projector' ? 'is-projector' : ''}`}>
               <span className="stage-meta">
-                Câu {qIdx + 1} / {deck.questions.length} · {currentQ.type}
+                Câu {qIdx + 1}/{deck.questions.length}
+                <span className="stage-type-wrap">
+                  {' '}·{' '}
+                  <span className="stage-type-long">{QUESTION_TYPE_LABELS[currentQ.type]}</span>
+                  <span className="stage-type-short">{QUESTION_TYPE_SHORT_LABELS[currentQ.type]}</span>
+                </span>
               </span>
               {mode === 'projector' && (
                 <div className="btn-row">
@@ -515,7 +528,8 @@ export function OfflineClassroomView({
               )}
               {mode === 'practice' && (
                 <span className="stage-meta">
-                  Đúng: {practiceCorrect}/{answeredGraded} (tổng {gradedTotal})
+                  Đúng: {practiceCorrect}/{answeredGraded}
+                  <span className="nav-word-extra"> (tổng {gradedTotal})</span>
                 </span>
               )}
             </div>
@@ -534,6 +548,7 @@ export function OfflineClassroomView({
             </div>
 
             {/* Answers Display */}
+            <div className="arena-answers-slot">
             {(currentQ.type === 'ABCD' || currentQ.type === 'VOTING') && (
               <div className="tile-grid">
                 {(currentQ.answers as Array<ABCDAnswer | VotingAnswer>).map((ans, idx) => {
@@ -759,6 +774,7 @@ export function OfflineClassroomView({
                 {practiceFeedback.msg}
               </div>
             )}
+            </div>
 
             {revealed && currentQ.explanation && (
               <div className="card explain-box">
@@ -775,7 +791,7 @@ export function OfflineClassroomView({
                 disabled={qIdx === 0}
                 onClick={() => loadQuestion(qIdx - 1)}
               >
-                ← Câu trước
+                ← <span className="nav-word-extra">Câu </span>trước
               </button>
               <div className="btn-row">
                 {mode === 'projector' && !revealed && (
@@ -788,7 +804,7 @@ export function OfflineClassroomView({
                       soundFx.reveal();
                     }}
                   >
-                    Hiện đáp án
+                    <span className="nav-word-extra">Hiện </span>Đáp án
                   </button>
                 )}
                 <button
@@ -803,13 +819,19 @@ export function OfflineClassroomView({
                     }
                   }}
                 >
-                  {qIdx + 1 < deck.questions.length ? 'Câu tiếp theo →' : 'Tổng kết'}
+                  {qIdx + 1 < deck.questions.length ? (
+                    <>
+                      <span className="nav-word-extra">Câu </span>tiếp<span className="nav-word-extra"> theo</span> →
+                    </>
+                  ) : (
+                    'Tổng kết'
+                  )}
                 </button>
               </div>
             </div>
 
             {mode === 'projector' && (
-              <p className="hint-small center-text">
+              <p className="hint-small center-text arena-kbd-hint">
                 Phím tắt trình chiếu: <code>Space</code> (bấm giờ / câu tiếp) · <code>→</code> (hiện đáp án / câu tiếp) · <code>←</code> (câu trước)
               </p>
             )}

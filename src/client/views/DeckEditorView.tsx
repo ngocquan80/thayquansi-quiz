@@ -7,6 +7,7 @@ import { QUICK_PASTE_PLACEHOLDER, parseQuickPaste } from '../../shared/quick-pas
 import {
   LIMITS,
   QUESTION_TYPE_LABELS,
+  QUESTION_TYPE_SHORT_LABELS,
   SUPPORTED_QUESTION_TYPES,
   type ABCDAnswer,
   type OrderAnswer,
@@ -647,7 +648,7 @@ export function DeckEditorView({
                     Câu {idx + 1}
                     {issueIndexSet.has(idx) ? ' ⚠' : ''}
                   </span>
-                  <span className="q-thumb-type">{q.type}</span>
+                  <span className="q-thumb-type">{QUESTION_TYPE_SHORT_LABELS[q.type]}</span>
                   <span className="q-thumb-text">{q.question.trim() || '(Chưa nhập nội dung)'}</span>
                 </button>
               ))}
