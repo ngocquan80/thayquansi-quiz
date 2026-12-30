@@ -142,9 +142,9 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${escapeHtmlText(deck.title)} — Tự luyện ngoại tuyến</title>
+<title>${escapeHtmlText(deck.title)} | Tự luyện ngoại tuyến</title>
 <style>
-  :root{--bg:#FAF8F4;--card:#FFFFFF;--ink:#1E3A5F;--text:#1F2933;--muted:#4F5D6B;--line:#DDD6C8}
+  :root{--bg:#FAF8F4;--card:#FFFFFF;--ink:#124E96;--text:#343D4B;--muted:#555F6E;--line:#DFDCD4}
   *{box-sizing:border-box}
   body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.55}
   .wrap{max-width:780px;margin:0 auto;padding:20px 16px 48px}
@@ -159,9 +159,9 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
   .tile:disabled{cursor:default}
   .tile-sym{flex-shrink:0}
   .tile-body{flex:1;min-width:0}
-  .tile:focus-visible,.btn:focus-visible,.ord button:focus-visible,.inp:focus-visible{outline:3px solid #1E3A5F;outline-offset:2px}
+  .tile:focus-visible,.btn:focus-visible,.ord button:focus-visible,.inp:focus-visible{outline:3px solid #1B66C9;outline-offset:2px}
   .t0{background:#B8292F}.t1{background:#155799}.t2{background:#8A5300}.t3{background:#166B43}.t4{background:#5B2E90}.t5{background:#0F6270}
-  .tile.dim{opacity:.42}.tile.ok{box-shadow:0 0 0 4px #166B43}.tile.sel{box-shadow:0 0 0 4px #122031}
+  .tile.dim{opacity:.42}.tile.ok{outline:3px solid #0D5F66;outline-offset:2px}.tile.sel{outline:3px solid #18202B;outline-offset:2px}
   .btn{min-height:46px;padding:10px 18px;border-radius:10px;border:1px solid var(--ink);background:var(--ink);color:#fff;font-size:15px;font-weight:600;cursor:pointer;margin-top:14px}
   .btn:disabled{opacity:.6;cursor:default}
   .btn.sec{background:#fff;color:var(--ink)}
@@ -172,9 +172,9 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
   .ord button{min-width:44px;min-height:44px;border-radius:8px;border:1px solid var(--ink);background:#fff;color:var(--ink);font-weight:700;font-size:16px;cursor:pointer}
   .ord button:disabled{opacity:.4;cursor:default}
   .fb{margin-top:14px;padding:12px 14px;border-radius:10px;font-weight:600;border:1px solid var(--line);background:#F4F1EA}
-  .fb.good{background:#E8F6EE;border-color:#166B43;color:#0F4C2F}
-  .fb.bad{background:#FDECEC;border-color:#B8292F;color:#7C1A1F}
-  .fb.warn{background:#FFF7E6;border-color:#9A5B00;color:#5C3600;font-weight:500}
+  .fb.good{background:#EAF4F4;border-color:#85CED1;color:#0D5F66}
+  .fb.bad{background:#F5EFE3;border-color:#CFC1A3;color:#523E18}
+  .fb.warn{background:#F5EFE3;border-color:#CFC1A3;color:#523E18;font-weight:400}
   .katex math{font-size:1.06em}
   .katex annotation{display:none}
   .math-display{display:block;margin:8px 0;text-align:center}
@@ -249,7 +249,7 @@ export function buildStandalonePracticeHtml(deck: QuizDeck): string {
     }
     if(idx>=DECK.questions.length){
       app.appendChild(el('h1',null,'Hoàn thành bài tự luyện!'));
-      app.appendChild(el('p',{style:'font-size:22px;font-weight:700;color:#1E3A5F'},'Kết quả: '+score+' / '+gradedTotal+' câu chấm điểm đúng'));
+      app.appendChild(el('p',{style:'font-size:1.5rem;font-weight:700;color:#124E96'},'Kết quả: '+score+' / '+gradedTotal+' câu chấm điểm đúng'));
       app.appendChild(el('button',{class:'btn',type:'button',onclick:()=>{idx=0;score=0;gradedTotal=0;prep();render();}},'Làm lại từ đầu'));
       return;
     }

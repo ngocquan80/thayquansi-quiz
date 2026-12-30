@@ -47,7 +47,7 @@ describe('Phase 2 SEO & Compliance Gate Contract (5 Hard Conditions)', () => {
 
     // Semantic landing HTML & strict Brand Lock
     expect(indexHtmlRaw).toContain('<h1>Trò chơi Trắc nghiệm lớp học 0đ không tài khoản</h1>');
-    expect(indexHtmlRaw).toContain('Thầy Nguyễn Ngọc Quân — Giáo viên Vật lí');
+    expect(indexHtmlRaw).toContain('Thầy Nguyễn Ngọc Quân, Giáo viên Vật lí');
     expect(indexHtmlRaw).toContain('Trường THPT Phước Kiển');
     expect(indexHtmlRaw).not.toMatch(FORBIDDEN_DUAL_TITLE_RE);
     expect(indexHtmlRaw).not.toMatch(/\sstyle=/i);

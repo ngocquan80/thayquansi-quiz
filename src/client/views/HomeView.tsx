@@ -59,7 +59,7 @@ export function HomeView({
           <p className="eyebrow">Dành cho Giáo viên · 0đ trọn đời</p>
           <h1>Tạo trò chơi trắc nghiệm lớp học trong 1 phút</h1>
           <p className="lead">
-            Dán câu hỏi từ Word/AI, nhập Excel hoặc mở tệp <code>.cqa</code> của ClassQuiz —
+            Dán câu hỏi từ Word/AI, nhập Excel hoặc mở tệp <code>.cqa</code> của ClassQuiz,
             chiếu mã PIN/QR cho tối đa <strong>60 học sinh</strong> chơi trực tiếp. Không cần đăng ký tài khoản,
             phòng tự xóa khi đóng hoặc sau 2 giờ không hoạt động (tối đa 4 giờ).
           </p>
@@ -137,10 +137,10 @@ export function HomeView({
             Vào phòng ngay →
           </button>
           <div className="shape-strip" aria-hidden="true">
-            <span className="pill-shape s0">▲</span>
-            <span className="pill-shape s1">◆</span>
-            <span className="pill-shape s2">●</span>
-            <span className="pill-shape s3">■</span>
+            <span className="shape-mark s0">▲</span>
+            <span className="shape-mark s1">◆</span>
+            <span className="shape-mark s2">●</span>
+            <span className="shape-mark s3">■</span>
           </div>
         </form>
       </section>
@@ -151,7 +151,7 @@ export function HomeView({
           <div>
             <h2 id="local-decks-heading">Kho đề trên máy thầy/cô ({localDecks.length})</h2>
             <p className="muted">
-              Lưu cục bộ trong trình duyệt máy này (<code>IndexedDB</code>) — chưa gửi lên mạng. Nên bấm{' '}
+              Lưu cục bộ trong trình duyệt máy này (<code>IndexedDB</code>), chưa gửi lên mạng. Nên bấm{' '}
               <strong>Tải .cqa</strong> để cất bản dự phòng sang USB/Google Drive.
             </p>
           </div>
@@ -170,7 +170,7 @@ export function HomeView({
               <article key={deck.id} className="card deck-card">
                 <div className="deck-card-head">
                   <h3>{deck.title}</h3>
-                  <span className="badge">{deck.questions.length} câu</span>
+                  <span className="meta-tag">{deck.questions.length} câu</span>
                 </div>
                 {deck.description && <p className="muted deck-desc">{deck.description}</p>}
                 <div className="deck-actions">
@@ -223,7 +223,7 @@ export function HomeView({
             <article key={deck.id} className="card deck-card sample-card">
               <div className="deck-card-head">
                 <h3>{deck.title}</h3>
-                <span className="badge badge-ink">{deck.questions.length} câu · Mẫu</span>
+                <span className="meta-tag meta-tag-ink">{deck.questions.length} câu · Mẫu</span>
               </div>
               <p className="muted deck-desc">{deck.description}</p>
               <div className="deck-actions">

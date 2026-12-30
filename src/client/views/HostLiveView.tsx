@@ -280,7 +280,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
       const detail =
         apiErr.message ?? 'Không thể kết nối tới máy chủ (mạng đang gián đoạn).';
       setCloseErr(
-        `Chưa xác nhận được máy chủ đã xóa phòng (${detail}) Phiên điều khiển vẫn được giữ nguyên — vui lòng bấm "Đóng & xóa phòng" lại khi mạng ổn định. Nếu không đóng thủ công, phòng sẽ tự hủy sau 2 giờ không hoạt động (tối đa 4 giờ từ lúc mở).`,
+        `Chưa xác nhận được máy chủ đã xóa phòng (${detail}) Phiên điều khiển vẫn được giữ nguyên; vui lòng bấm "Đóng & xóa phòng" lại khi mạng ổn định. Nếu không đóng thủ công, phòng sẽ tự hủy sau 2 giờ không hoạt động (tối đa 4 giờ từ lúc mở).`,
       );
     } finally {
       setClosing(false);
@@ -331,9 +331,9 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
       </a>
       <header className="arena-topbar">
         <div className="btn-row">
-          <span className="pin-chip">PIN: {pin.slice(0, 3)} {pin.slice(3)}</span>
+          <span className="pin-tag">PIN: {pin.slice(0, 3)} {pin.slice(3)}</span>
           <strong className="arena-title-short">{state?.title ?? 'Đang kết nối phòng...'}</strong>
-          {connStatus === 'reconnecting' && <span className="badge badge-err">Đang nối lại mạng...</span>}
+          {connStatus === 'reconnecting' && <span className="meta-tag meta-tag-bronze">Đang nối lại mạng...</span>}
         </div>
         <div className="btn-row">
           {state && (
@@ -448,13 +448,13 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
                   <p className="muted">Đang chờ học sinh nhập mã PIN hoặc quét mã QR trên bảng...</p>
                 </div>
               ) : (
-                <ul className="player-chips" aria-label="Danh sách học sinh đã vào phòng">
+                <ul className="player-list" aria-label="Danh sách học sinh đã vào phòng">
                   {state.players.map((p) => (
-                    <li key={p.id} className={`player-chip ${p.connected ? '' : 'offline'}`}>
+                    <li key={p.id} className={`player-item ${p.connected ? '' : 'offline'}`}>
                       <span>{p.name}</span>
                       <button
                         type="button"
-                        className="chip-kick"
+                        className="player-kick-btn"
                         aria-label={`Đuổi ${p.name} khỏi phòng`}
                         title={`Mời ${p.name} ra khỏi phòng`}
                         onClick={() => {
@@ -474,13 +474,13 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
         ) : state.phase === 'QUESTION' && state.currentQuestion ? (
           <div className="arena-stage stack-md">
             <div className="arena-status-bar">
-              <span className="pill-meta">
+              <span className="stage-meta">
                 Câu {state.questionIndex + 1} / {state.totalQuestions} · {state.currentQuestion.type}
               </span>
-              <span className={`timer-badge ${secondsLeft <= 5 ? 'urgent' : ''}`}>
+              <span className={`timer-box ${secondsLeft <= 5 ? 'urgent' : ''}`}>
                 {state.pausedRemainingMs !== null ? `⏸ ${secondsLeft}s` : `${secondsLeft}s`}
               </span>
-              <span className="pill-meta pill-answers">
+              <span className="stage-meta stage-answers">
                 Đã trả lời: <strong>{state.answeredCount}</strong> / {state.players.length}
               </span>
             </div>
@@ -555,10 +555,10 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
         ) : state.phase === 'REVEAL' && state.currentQuestion && state.revealed ? (
           <div className="arena-stage stack-md">
             <div className="arena-status-bar">
-              <span className="pill-meta">
+              <span className="stage-meta">
                 Đáp án Câu {state.questionIndex + 1} / {state.totalQuestions}
               </span>
-              <span className="pill-meta">
+              <span className="stage-meta">
                 {state.revealed.type === 'VOTING'
                   ? `${state.revealed.stats.answeredCount} lượt bình chọn`
                   : `Đúng: ${state.revealed.stats.correctCount} / ${state.revealed.stats.answeredCount} HS trả lời`}
@@ -585,7 +585,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
                       className={`reveal-bar-row ${isRight ? 'is-right' : state.revealed!.type !== 'VOTING' ? 'is-dim' : ''}`}
                     >
                       <div className="reveal-bar-head">
-                        <span className="ans-badge" style={{ background: th.bg, color: th.fg }}>
+                        <span className="ans-tag" style={{ background: th.bg, color: th.fg }}>
                           {th.symbol} {th.letter}
                         </span>
                         <span className="reveal-bar-label">
@@ -610,9 +610,9 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
                   Đáp án đúng: <strong>{(state.revealed.acceptedTexts ?? []).join('  |  ')}</strong>
                 </p>
                 {state.revealed.stats.topTextAnswers && state.revealed.stats.topTextAnswers.length > 0 && (
-                  <div className="chip-tally">
+                  <div className="tally-list">
                     {state.revealed.stats.topTextAnswers.map((t) => (
-                      <span key={t.text} className="badge">
+                      <span key={t.text} className="meta-tag">
                         {t.text} × {t.count}
                       </span>
                     ))}
@@ -667,7 +667,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
               <ol className="lb-list">
                 {state.players.slice(0, 5).map((p, i) => (
                   <li key={p.id} className={`lb-row rank-${i + 1}`}>
-                    <span className="rank-pill">#{i + 1}</span>
+                    <span className="rank-num">#{i + 1}</span>
                     <span className="lb-name">
                       {p.name}
                       {p.streak >= 2 && <span className="streak-tag">🔥 {p.streak}</span>}
@@ -692,7 +692,7 @@ export function HostLiveView({ pin, hostToken, onExit }: HostLiveViewProps) {
           /* FINISHED */
           <div className="arena-stage stack-md">
             <div className="card arena-card stack-md">
-              <h1 className="center-text">🏆 Kết thúc trò chơi — Vinh danh</h1>
+              <h1 className="center-text">🏆 Kết thúc trò chơi: Vinh danh</h1>
               <p className="muted center-text">
                 <strong>Lưu ý quan trọng:</strong> Hãy bấm tải bảng điểm <strong>Excel / CSV</strong> về máy
                 trước khi đóng phòng (sau khi đóng, dữ liệu sẽ tự hủy 100%).

@@ -233,7 +233,7 @@ export function LaunchLiveModal({
               onChange={(e) => setSettings((s) => ({ ...s, askStudentCode: e.target.checked }))}
             />
             <span>
-              <strong>Gợi ý HS nhập STT + Tên</strong> (mặc định tắt — HS chỉ nhập biệt danh/tên ngắn)
+              <strong>Gợi ý HS nhập STT + Tên</strong> (mặc định tắt, HS chỉ nhập biệt danh/tên ngắn)
             </span>
           </label>
         </div>

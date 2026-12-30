@@ -463,7 +463,7 @@ export function DeckEditorView({
             type="text"
             className="input input-title"
             aria-label="Tiêu đề bộ đề"
-            placeholder="Nhập tên bộ đề (ví dụ: Vật lí 10 — Bài 5)..."
+            placeholder="Nhập tên bộ đề (ví dụ: Vật lí 10, Bài 5)..."
             maxLength={LIMITS.MAX_TITLE_LENGTH}
             value={deck.title}
             onChange={(e) => setDeck((p) => ({ ...p, title: e.target.value }))}
@@ -757,7 +757,7 @@ export function DeckEditorView({
                   <button
                     key={sn.id}
                     type="button"
-                    className="math-chip"
+                    className="math-btn"
                     title={sn.title}
                     aria-label={sn.title}
                     onClick={() => handleInsertMath(sn.insert)}
@@ -782,8 +782,7 @@ export function DeckEditorView({
                           x="9"
                           y="15.5"
                           textAnchor="middle"
-                          fontStyle="italic"
-                          fontFamily="Georgia, 'Times New Roman', serif"
+                          fontFamily="'Lora', serif"
                           fontSize="13"
                           fontWeight="700"
                           fill="currentColor"
@@ -868,7 +867,7 @@ export function DeckEditorView({
                     const theme = getTileTheme(aIdx);
                     return (
                       <div key={aIdx} className={`ans-edit-card ${ans.right === true ? 'is-right' : ''}`}>
-                        <span className="ans-badge" style={{ background: theme.bg, color: theme.fg }}>
+                        <span className="ans-tag" style={{ background: theme.bg, color: theme.fg }}>
                           {theme.symbol} {theme.letter}
                         </span>
                         <input
@@ -952,7 +951,7 @@ export function DeckEditorView({
                   const theme = getTileTheme(aIdx);
                   return (
                     <div key={aIdx} className="ans-edit-card">
-                      <span className="ans-badge" style={{ background: theme.bg, color: theme.fg }}>
+                      <span className="ans-tag" style={{ background: theme.bg, color: theme.fg }}>
                         {theme.symbol} {theme.letter}
                       </span>
                       <input
@@ -1165,9 +1164,9 @@ export function DeckEditorView({
             onChange={(e) => setPasteText(e.target.value)}
           />
           <div className="paste-summary">
-            <span className="badge badge-ok">Hợp lệ: {pastePreview.questions.length} câu</span>
+            <span className="meta-tag meta-tag-ok">Hợp lệ: {pastePreview.questions.length} câu</span>
             {pastePreview.errors.length > 0 && (
-              <span className="badge badge-err">Cần sửa: {pastePreview.errors.length} khối</span>
+              <span className="meta-tag meta-tag-bronze">Cần sửa: {pastePreview.errors.length} khối</span>
             )}
             <button
               type="button"

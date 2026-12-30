@@ -321,7 +321,7 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
   const submitAnswer = (submission: AnswerSubmission) => {
     if (!state || state.phase !== 'QUESTION') return;
     if (state.pausedRemainingMs !== null) {
-      setToast('Giáo viên đang tạm dừng đồng hồ — vui lòng chờ tiếp tục để chọn đáp án.');
+      setToast('Giáo viên đang tạm dừng đồng hồ, vui lòng chờ tiếp tục để chọn đáp án.');
       return;
     }
     if (
@@ -354,7 +354,7 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
       if (pendingSubmitRef.current === qIdx) {
         pendingSubmitRef.current = -1;
         setPendingSubmitIdx(-1);
-        setToast('Chưa nhận được xác nhận từ máy chủ — vui lòng bấm gửi lại.');
+        setToast('Chưa nhận được xác nhận từ máy chủ, vui lòng bấm gửi lại.');
       }
     }, 6000);
   };
@@ -428,13 +428,13 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
           )}
           {roomInfo.checked && roomInfo.rateLimited && pin.length === 6 && (
             <div className="alert alert-info" role="status">
-              Mạng trường đang có nhiều bạn vào cùng lúc — bạn vẫn có thể nhập tên và bấm{' '}
+              Mạng trường đang có nhiều bạn vào cùng lúc, bạn vẫn có thể nhập tên và bấm{' '}
               <strong>Tham gia ngay</strong>, hoặc thử lại sau vài giây.
             </div>
           )}
           {roomInfo.checked && roomInfo.networkError && pin.length === 6 && (
             <div className="alert alert-info" role="status">
-              Chưa kiểm tra được trạng thái phòng lúc này — bạn vẫn có thể nhập tên và bấm{' '}
+              Chưa kiểm tra được trạng thái phòng lúc này, bạn vẫn có thể nhập tên và bấm{' '}
               <strong>Tham gia ngay</strong>.
             </div>
           )}
@@ -493,14 +493,14 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
         Bỏ qua tới nội dung chính
       </a>
       <header className="player-topbar">
-        <span className="player-name-pill">{state?.playerName ?? session.playerName}</span>
-        <span className="player-score-pill">{state?.score ?? 0} đ</span>
+        <span className="player-name-tag">{state?.playerName ?? session.playerName}</span>
+        <span className="player-score-tag">{state?.score ?? 0} đ</span>
       </header>
       <main id="main-content" tabIndex={-1} className="player-main">
 
       {connStatus === 'reconnecting' && (
         <div className="alert alert-err" role="status">
-          Đang tự động nối lại mạng — điểm số của bạn vẫn được giữ nguyên...
+          Đang tự động nối lại mạng, điểm số của bạn vẫn được giữ nguyên...
         </div>
       )}
       {toast && (
@@ -515,7 +515,7 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
         </div>
       ) : state.phase === 'LOBBY' ? (
         <div className="card player-card stack-md center-text">
-          <span className="badge badge-ok">Đã vào phòng thành công!</span>
+          <span className="meta-tag meta-tag-ok">Đã vào phòng thành công!</span>
           <h1>{state.title}</h1>
           <p className="lead">
             Xin chào <strong>{state.playerName}</strong>! Hãy nhìn lên màn hình và chờ giáo viên bấm bắt đầu.
@@ -525,10 +525,10 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
       ) : state.phase === 'QUESTION' && state.currentQuestion ? (
         <div className="player-stage stack-sm">
           <div className="arena-status-bar">
-            <span className="pill-meta">
+            <span className="stage-meta">
               Câu {state.questionIndex + 1}/{state.totalQuestions}
             </span>
-            <span className={`timer-badge ${secondsLeft <= 5 ? 'urgent' : ''}`}>
+            <span className={`timer-box ${secondsLeft <= 5 ? 'urgent' : ''}`}>
               {state.pausedRemainingMs !== null ? `⏸ ${secondsLeft}s` : `${secondsLeft}s`}
             </span>
           </div>
@@ -542,7 +542,7 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
             <>
               {isPaused && (
                 <div className="alert alert-info" role="status">
-                  ⏸ Giáo viên đang tạm dừng đồng hồ — chờ tiếp tục để chọn đáp án.
+                  ⏸ Giáo viên đang tạm dừng đồng hồ, chờ tiếp tục để chọn đáp án.
                 </div>
               )}
               {isSubmitting && (
@@ -744,7 +744,7 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
               <p className="muted">
                 {state.revealed?.type === 'VOTING'
                   ? 'Bạn chưa kịp bình chọn ở câu này.'
-                  : 'Bạn chưa kịp gửi đáp án ở câu này — cố lên ở câu tiếp theo nhé!'}
+                  : 'Bạn chưa kịp gửi đáp án ở câu này, cố lên ở câu tiếp theo nhé!'}
               </p>
             </div>
           ) : (
@@ -802,7 +802,7 @@ export function PlayerLiveView({ initialPin, teacherLocked = false, onExit }: Pl
             <ol className="lb-list left-text">
               {state.topPlayers.map((tp) => (
                 <li key={tp.rank} className="lb-row">
-                  <span className="rank-pill">#{tp.rank}</span>
+                  <span className="rank-num">#{tp.rank}</span>
                   <span className="lb-name">{tp.name}</span>
                   <strong>{tp.score} đ</strong>
                 </li>

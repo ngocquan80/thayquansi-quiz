@@ -400,7 +400,7 @@ export function OfflineClassroomView({
           <button type="button" className="btn btn-ghost btn-sm" onClick={onExit}>
             ← Thoát
           </button>
-          <span className="badge badge-ink">Ngoại tuyến · 0 server</span>
+          <span className="meta-tag meta-tag-ink">Ngoại tuyến · 0 server</span>
           <strong className="arena-title-short">{deck.title}</strong>
         </div>
         <div className="btn-row">
@@ -455,7 +455,7 @@ export function OfflineClassroomView({
                   .sort((a, b) => b.score - a.score)
                   .map((t, i) => (
                     <div key={t.name} className="team-final-card">
-                      <span className="rank-pill">#{i + 1}</span>
+                      <span className="rank-num">#{i + 1}</span>
                       <strong>{t.name}</strong>
                       <span className="team-pts">{t.score} điểm</span>
                     </div>
@@ -486,12 +486,12 @@ export function OfflineClassroomView({
         ) : (
           <div className="arena-stage stack-md">
             <div className="arena-status-bar">
-              <span className="pill-meta">
+              <span className="stage-meta">
                 Câu {qIdx + 1} / {deck.questions.length} · {currentQ.type}
               </span>
               {mode === 'projector' && (
                 <div className="btn-row">
-                  <span className={`timer-badge ${secondsLeft <= 5 ? 'urgent' : ''}`}>
+                  <span className={`timer-box ${secondsLeft <= 5 ? 'urgent' : ''}`}>
                     {secondsLeft}s
                   </span>
                   <button
@@ -514,7 +514,7 @@ export function OfflineClassroomView({
                 </div>
               )}
               {mode === 'practice' && (
-                <span className="pill-meta">
+                <span className="stage-meta">
                   Đúng: {practiceCorrect}/{answeredGraded} (tổng {gradedTotal})
                 </span>
               )}
@@ -681,7 +681,7 @@ export function OfflineClassroomView({
                         Đáp án: {(currentQ.answers as TextAnswer[]).map((a) => a.answer).join('  |  ')}
                       </strong>
                     ) : (
-                      'Câu trả lời ngắn — HS viết ra bảng con/giơ tay, sau đó thầy/cô bấm "Hiện đáp án".'
+                      'Câu trả lời ngắn: HS viết ra bảng con/giơ tay, sau đó thầy/cô bấm "Hiện đáp án".'
                     )}
                   </p>
                 )}

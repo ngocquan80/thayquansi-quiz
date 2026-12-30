@@ -24,15 +24,15 @@ export interface ExcelImportResult {
 
 export async function downloadExcelTemplate(): Promise<void> {
   const header = [
-    { value: 'Dạng (ABCD/CHECK/TEXT/VOTING/ORDER)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Câu hỏi (hỗ trợ KaTeX $...$)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Thời gian (giây)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Đáp án A', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Đáp án B', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Đáp án C', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Đáp án D', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Đáp án đúng (A / A,C / chữ cách bởi |)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Giải thích (không bắt buộc)', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Dạng (ABCD/CHECK/TEXT/VOTING/ORDER)', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Câu hỏi (hỗ trợ KaTeX $...$)', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Thời gian (giây)', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Đáp án A', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Đáp án B', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Đáp án C', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Đáp án D', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Đáp án đúng (A / A,C / chữ cách bởi |)', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Giải thích (không bắt buộc)', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
   ];
 
   const sampleRows = [
@@ -255,14 +255,14 @@ export async function exportResultsToExcel(payload: RoomExportPayload): Promise<
   }
 
   const headerRow = [
-    { value: 'Hạng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Tên hiển thị', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Tổng điểm', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Số câu đúng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'Hạng', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Tên hiển thị', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Tổng điểm', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Số câu đúng', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
     ...payload.questions.map((q) => ({
       value: `Câu ${q.index + 1}`,
       fontWeight: 'bold' as const,
-      backgroundColor: '#1E3A5F',
+      backgroundColor: '#124E96',
       textColor: '#FFFFFF',
     })),
   ];
@@ -273,15 +273,15 @@ export async function exportResultsToExcel(payload: RoomExportPayload): Promise<
     { value: p.score, type: Number },
     { value: p.correctCount, type: Number },
     ...payload.questions.map((q) => ({
-      value: sanitizeSpreadsheetCell(ansMap.get(`${p.id}:${q.index}`) ?? '—'),
+      value: sanitizeSpreadsheetCell(ansMap.get(`${p.id}:${q.index}`) ?? '-'),
       type: String,
     })),
   ]);
 
   const qHeader = [
-    { value: 'STT', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Dạng', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
-    { value: 'Nội dung câu hỏi', fontWeight: 'bold' as const, backgroundColor: '#1E3A5F', textColor: '#FFFFFF' },
+    { value: 'STT', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Dạng', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
+    { value: 'Nội dung câu hỏi', fontWeight: 'bold' as const, backgroundColor: '#124E96', textColor: '#FFFFFF' },
   ];
   const qRows = payload.questions.map((q) => [
     { value: q.index + 1, type: Number },

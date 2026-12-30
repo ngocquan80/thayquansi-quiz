@@ -127,11 +127,11 @@ describe('Wave 3 (P2) mobile, WCAG 2.2 AA & WAF regressions', () => {
     const skipBody = extractRuleBody(stylesRaw, /(?:^|\n)\.skip-link\s*\{([^}]*)\}/);
     const skipFocusBody = extractRuleBody(stylesRaw, /\.skip-link:focus,\s*\n\.skip-link:focus-visible\s*\{([^}]*)\}/);
     expect(skipBody).toContain('background: #ffffff;');
-    expect(skipFocusBody).toContain('box-shadow: 0 0 0 3px #ffffff;');
-    expect(skipFocusBody).toContain('outline: 3px solid var(--ink);');
-    // Dual ring (#ffffff and #1e3a5f) contrasts >= 3:1 against both .trust-bar (#1e3a5f) and light paper (#faf8f4)
-    expect(contrastRatio('#ffffff', '#1e3a5f')).toBeGreaterThanOrEqual(3.0);
-    expect(contrastRatio('#1e3a5f', '#faf8f4')).toBeGreaterThanOrEqual(3.0);
+    expect(skipFocusBody).toContain('border: 2px solid var(--ink);');
+    expect(skipFocusBody).toContain('outline: 3px solid #ffffff;');
+    // Dual ring (#ffffff and #124e96) contrasts >= 3:1 against both .trust-bar (#124e96) and light paper (#faf8f4)
+    expect(contrastRatio('#ffffff', '#124e96')).toBeGreaterThanOrEqual(3.0);
+    expect(contrastRatio('#124e96', '#faf8f4')).toBeGreaterThanOrEqual(3.0);
 
     for (const [name, src] of [
       ['App', appRaw],
@@ -157,15 +157,15 @@ describe('Wave 3 (P2) mobile, WCAG 2.2 AA & WAF regressions', () => {
   });
 
   it('#15.7 touch targets >= 44px (block-scoped), kick confirmation, static projector tiles, and repeat/shift-safe shortcuts', () => {
-    const mathChipBody = extractRuleBody(stylesRaw, /(?:^|\n)\.math-chip\s*\{([^}]*)\}/);
-    const chipKickBody = extractRuleBody(stylesRaw, /(?:^|\n)\.chip-kick\s*\{([^}]*)\}/);
+    const mathBtnBody = extractRuleBody(stylesRaw, /(?:^|\n)\.math-btn\s*\{([^}]*)\}/);
+    const kickBtnBody = extractRuleBody(stylesRaw, /(?:^|\n)\.player-kick-btn\s*\{([^}]*)\}/);
     const btnIconBody = extractRuleBody(stylesRaw, /(?:^|\n)\.btn-icon\s*\{([^}]*)\}/);
     const teamBtnBody = extractRuleBody(stylesRaw, /(?:^|\n)\.team-btns \.btn-sm\s*\{([^}]*)\}/);
 
-    expect(mathChipBody).toContain('min-width: 44px;');
-    expect(mathChipBody).toContain('min-height: 44px;');
-    expect(chipKickBody).toContain('width: 44px;');
-    expect(chipKickBody).toContain('height: 44px;');
+    expect(mathBtnBody).toContain('min-width: 44px;');
+    expect(mathBtnBody).toContain('min-height: 44px;');
+    expect(kickBtnBody).toContain('width: 44px;');
+    expect(kickBtnBody).toContain('height: 44px;');
     expect(btnIconBody).toContain('min-width: 44px;');
     expect(btnIconBody).toContain('min-height: 44px;');
     expect(teamBtnBody).toContain('min-width: 44px;');
